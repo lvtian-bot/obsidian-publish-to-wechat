@@ -40,6 +40,7 @@ class DraftPanel {
     frame.setAttribute("sandbox", "");
     frame.setAttribute("title", "公众号排版预览");
     frame.addClass("wechat-draft-preview");
+    frame.style.setProperty("--wechat-article-preview-width", `${this.publisher.articlePreviewWidth}px`);
     frame.hidden = true;
     const status = document.createElement("p");
     status.setAttribute("role", "status");
@@ -130,7 +131,8 @@ class DraftPanel {
               this.prepared.dispose();
               return;
             }
-            frame.srcdoc = this.prepared.previewHtml();
+            frame.classList.toggle("wechat-draft-preview-phone", type === "news");
+            frame.srcdoc = this.prepared.previewHtml("phone");
             frame.hidden = false;
             const { title: renderedTitle, account: renderedAccount, imageCount, cover: renderedCover } = this.prepared.summary;
             titleInput.setValue(renderedTitle);

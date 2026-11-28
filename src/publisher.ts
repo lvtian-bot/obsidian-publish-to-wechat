@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { COLOR_PRESETS, parseFrontmatter, resolveMarkdownStyle } from "baoyu-md";
 import { convertMarkdown } from "./baoyu/md-to-wechat";
 import { detectImageFormatFromBuffer } from "./baoyu/wechat-image-processor";
-import { extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType, type DraftCredentials } from "./baoyu/wechat-api";
+import { articleImageTag, extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType, type DraftCredentials } from "./baoyu/wechat-api";
 import { readVaultSettings, type PublicationAccount, type VaultSettings } from "./publication-settings";
 export { noteDraftTitle } from "./baoyu/md-to-wechat";
 export { readSshConnections } from "./ssh-configuration";
@@ -30,6 +30,8 @@ export interface DraftOptions {
 
 export const themes = ["default", "grace", "simple", "modern"];
 export const defaultTypography = { theme: "default", color: "sky" } as const;
+export const articlePreviewWidth = 390;
+const articlePagePadding = 20;
 
 export function workspaceFor(file: string): string {
   let directory = path.dirname(path.resolve(file));
@@ -143,10 +145,15 @@ export async function prepareDraft(options: DraftOptions) {
       imageCount: images.length,
       cover: articleType === "newspic" ? "首张贴图" : coverPath ? "指定封面" : images.length ? "首张正文图片" : "缺少封面",
     };
-    const previewHtml = () => {
-      let preview = html;
+    const previewHtml = (layout: "document" | "phone" = "document") => {
+      const phone = layout === "phone" && articleType === "news";
+      let preview = phone
+        ? `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html{scrollbar-width:none}</style></head><body style="box-sizing:border-box;max-width:${articlePreviewWidth}px;margin:0 auto;padding:${articlePagePadding}px;background:#fff;color:#333;overflow-wrap:break-word">${body}</body></html>`
+        : html;
       for (const image of images) {
-        preview = replaceAllPlaceholders(preview, image.placeholder, `<img src="${encodeImage(image.localPath)}" style="display:block;max-width:100%;margin:1.5em auto;">`);
+        const source = encodeImage(image.localPath);
+        const tag = phone ? articleImageTag(source) : `<img src="${source}" style="display:block;max-width:100%;margin:1.5em auto;">`;
+        preview = replaceAllPlaceholders(preview, image.placeholder, tag);
       }
       return preview.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">`);
     };

@@ -85,6 +85,7 @@ function fakeFetch(calls, mode, expectedType) {
           assert.equal(article.thumb_media_id, "fixture-image");
           assert.match(article.content, /mmbiz\.qpic\.cn\/fixture\.jpg/);
           assert.doesNotMatch(article.content, /WECHATIMGPH/);
+          assert.doesNotMatch(article.content, /<body\b|max-width:390px/);
         } else {
           assert.deepEqual(article.image_info.image_list, [{ image_media_id: "fixture-image" }]);
         }
@@ -463,8 +464,18 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   await preview.run();
   assert.equal(save.disabled, false, document.body.textContent);
   assert.match(document.querySelector('[role="status"]').textContent, /未配置公众号/);
-  assert.match(document.querySelector("iframe").srcdoc, /data:image\/webp/);
-  assert.doesNotMatch(document.querySelector("iframe").srcdoc, /font-size:\s*99px/);
+  const previewFrame = document.querySelector("iframe");
+  assert.ok(previewFrame.classList.contains("wechat-draft-preview-phone"));
+  assert.equal(previewFrame.style.getPropertyValue("--wechat-article-preview-width"), "390px");
+  const phonePreview = new JSDOM(previewFrame.srcdoc);
+  assert.equal(phonePreview.window.document.body.style.paddingLeft, "20px");
+  assert.equal(phonePreview.window.document.body.style.paddingRight, "20px");
+  assert.equal(phonePreview.window.document.body.style.maxWidth, "390px");
+  const previewImage = phonePreview.window.document.querySelector("img");
+  assert.match(previewImage.src, /^data:image\/webp/);
+  assert.equal(previewImage.style.width, "100%");
+  phonePreview.window.close();
+  assert.doesNotMatch(previewFrame.srcdoc, /font-size:\s*99px/);
   assert.deepEqual(calls, []);
   await save.run();
   assert.equal(save.disabled, true);

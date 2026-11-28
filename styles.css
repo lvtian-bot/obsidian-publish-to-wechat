@@ -80,6 +80,15 @@
   background: white;
 }
 
+.wechat-draft-view .wechat-draft-preview-phone {
+  align-self: center;
+  box-sizing: border-box;
+  max-width: var(--wechat-article-preview-width);
+  border: 0;
+  outline: 1px solid var(--background-modifier-border);
+  outline-offset: -1px;
+}
+
 .wechat-settings {
   display: grid;
   gap: var(--size-4-6);
