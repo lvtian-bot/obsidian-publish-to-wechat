@@ -2,6 +2,12 @@
 
 随正式发布交付的已完成事项按版本倒序记录。
 
+## 0.0.2
+
+修复 BRAT 无法安装的问题。GitHub Release 提供 BRAT 所需的三个文件，插件安装后即可运行。
+
+在 Obsidian 的 BRAT 中选择「Add beta plugin」，添加仓库 `lvtian-bot/obsidian-publish-to-wechat`，然后启用 Publish to WeChat。需要 Obsidian 1.11.5 或更新版本。
+
 ## 0.0.1
 
 Publish to WeChat 首次发布。可在 Obsidian 中预览 Markdown 笔记，并将文章或图片消息提交到微信公众号草稿箱。命令行支持预览和提交，通过标准输入接收公众号凭据。

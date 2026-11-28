@@ -30,9 +30,11 @@ jobs:
           grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"
       - run: npm ci
       - run: npm test
-      - name: 发布完整安装包
+      - name: 发布 BRAT 安装文件和完整安装包
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "dist/publish-to-wechat-$GITHUB_REF_NAME.zip" \
+          gh release create "$GITHUB_REF_NAME" \
+            dist/publish-to-wechat/main.js dist/publish-to-wechat/manifest.json dist/publish-to-wechat/styles.css \
+            "dist/publish-to-wechat-$GITHUB_REF_NAME.zip" \
             --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
