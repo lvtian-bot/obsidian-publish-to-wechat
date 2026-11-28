@@ -11,6 +11,7 @@ import {
   replaceMarkdownImagesWithPlaceholders,
   resolveColorToken,
   resolveContentImages,
+  resolveMarkdownStyle,
   serializeFrontmatter,
   stripWrappingQuotes,
 } from "baoyu-md";
@@ -92,7 +93,9 @@ export async function convertMarkdown(
     citeStatus,
     defaultTitle: title,
     keepTitle: false,
-    primaryColor: resolveColorToken(options?.color),
+    primaryColor: options.color === ""
+      ? resolveMarkdownStyle({ theme: options.theme }).primaryColor
+      : resolveColorToken(options.color),
     theme: options?.theme,
   });
   fs.writeFileSync(htmlPath, html, "utf-8");

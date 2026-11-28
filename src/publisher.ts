@@ -7,10 +7,14 @@ import { convertMarkdown } from "./baoyu/md-to-wechat";
 import { detectImageFormatFromBuffer } from "./baoyu/wechat-image-processor";
 import { extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType } from "./baoyu/wechat-api";
 import { loadCredentials, loadWechatExtendConfig, resolveAccount } from "./baoyu/wechat-extend-config";
-import { credentialsFromFile, defaultSettings, readPublicationSettings, useRemoteSettings, type PublicationSettings } from "./publication-settings";
+import { credentialsFromFile, defaultSettings, readVaultSettings, setAccountRemote, useRemoteSettings, type PublicationAccount, type VaultSettings } from "./publication-settings";
+export { readSshConnections } from "./ssh-configuration";
+export { normalizeRemoteConfig } from "./baoyu/wechat-remote-publish";
 
 export interface DraftOptions {
-  settings?: () => PublicationSettings;
+  settings?: () => VaultSettings;
+  profile?: PublicationAccount | null;
+  readAppSecret?: () => string | null;
   file: string;
   workspace?: string;
   account?: string;
@@ -39,22 +43,14 @@ export function workspaceFor(file: string): string {
   }
 }
 
-export function preferences(workspace: string) {
+export function preferences(workspace: string, vault?: VaultSettings) {
   const settings = loadWechatExtendConfig(workspace);
   return {
     accounts: settings.accounts?.map(({ alias, name, default: preferred }) => ({ alias, name, preferred })) ?? [],
-    theme: settings.default_theme || "default",
-    color: settings.default_color || "",
+    hasLegacyAccount: Boolean(settings.accounts?.length || settings.remote_publish_host),
+    theme: vault?.theme || settings.default_theme || "default",
+    color: vault?.color ?? settings.default_color ?? "",
   };
-}
-
-export function remoteDefaults(workspace: string, alias?: string) {
-  const account = resolveAccount(loadWechatExtendConfig(workspace), alias || undefined);
-  return { host: account.remote_publish_host ?? "", user: account.remote_publish_user ?? "root", port: String(account.remote_publish_port ?? 22), identity: account.remote_publish_identity_file ?? "" };
-}
-
-export function hasCredentialsFile(workspace: string, filename?: string) {
-  try { return Boolean(credentialsFromFile(workspace, filename)); } catch { return false; }
 }
 
 function isFile(filename: string): boolean {
@@ -108,16 +104,22 @@ export async function prepareDraft(options: DraftOptions) {
   if (!fs.statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) throw new Error("找不到笔记库目录");
   const noteDirectory = path.dirname(file);
   const config = loadWechatExtendConfig(workspace);
-  const settings = options.settings ?? (() => readPublicationSettings(workspace));
-  const requestedAccount = options.account || settings()?.account || undefined;
-  const account = resolveAccount(config, requestedAccount);
-  if (requestedAccount && requestedAccount !== account.alias) throw new Error(`找不到公众号账号：${requestedAccount}`);
-  if (config.accounts && config.accounts.length > 1 && !account.alias) throw new Error("请先选择公众号账号");
-  const theme = options.theme || config.default_theme || "default";
+  const settings = options.settings ?? (() => readVaultSettings(workspace));
+  const initialSettings = settings();
+  const usingPluginAccounts = options.profile !== undefined;
+  const requestedAccount = options.account || initialSettings?.legacy?.account || undefined;
+  const account = usingPluginAccounts
+    ? resolveAccount({ default_author: config.default_author, need_open_comment: config.need_open_comment, only_fans_can_comment: config.only_fans_can_comment })
+    : resolveAccount(config, requestedAccount);
+  if (!usingPluginAccounts) {
+    if (requestedAccount && requestedAccount !== account.alias) throw new Error(`找不到公众号账号：${requestedAccount}`);
+    if (config.accounts && config.accounts.length > 1 && !account.alias) throw new Error("请先选择公众号账号");
+  }
+  const theme = options.theme || initialSettings?.theme || config.default_theme || "default";
   if (!themes.includes(theme)) throw new Error(`未知排版主题：${theme}`);
   const articleType = options.type ?? "news";
   if (articleType !== "news" && articleType !== "newspic") throw new Error("稿件类型应为 news 或 newspic");
-  const color = options.color ?? config.default_color;
+  const color = options.color ?? initialSettings?.color ?? config.default_color;
   const markdown = fs.readFileSync(file, "utf8");
   const { frontmatter } = parseFrontmatter(markdown);
   const value = (keys: string[]) => keys.map((key) => frontmatter[key]).find((entry) => typeof entry === "string" && entry.trim())?.trim();
@@ -137,7 +139,7 @@ export async function prepareDraft(options: DraftOptions) {
     const summary = {
       title: rendered.title,
       author: options.author || rendered.author || account.default_author || "",
-      account: account.name || account.alias || "默认账号",
+      account: options.profile?.name || (usingPluginAccounts ? "未配置公众号" : account.name || account.alias || "默认账号"),
       articleType,
       theme,
       color: color || "",
@@ -160,18 +162,34 @@ export async function prepareDraft(options: DraftOptions) {
         if (submitted) throw new Error("本次预览已提交过，请刷新预览后核对草稿箱");
         if (summary.cover === "缺少封面") throw new Error("请选择封面或在正文中加入图片");
         submitted = true;
-        const savedSettings = settings();
-        const useOverrides = savedSettings && (account.alias ?? "") === savedSettings.account;
-        const target = savedSettings ? useRemoteSettings(account, useOverrides ? savedSettings : defaultSettings) : account;
-        const sshAlias = useOverrides ? savedSettings.remoteAlias.trim() : "";
-        if (target.default_publish_method === "remote-api" && !sshAlias && !target.remote_publish_host?.trim()) throw new Error("请先在 Publish to WeChat 设置中填写远程 SSH 主机或配置别名。");
-        const credentialsFile = useOverrides ? savedSettings.credentialsFile : "";
-        const allowDefaultFile = (config.accounts?.length ?? 0) <= 1;
-        let credentials = credentialsFile ? credentialsFromFile(workspace, credentialsFile) : undefined;
-        if (!credentials) {
-          try { credentials = loadCredentials(account, workspace); } catch (error) {
-            credentials = credentialsFromFile(workspace, "", allowDefaultFile);
-            if (!credentials) throw error;
+        let target = account;
+        let sshAlias = "";
+        let credentials: { appId: string; appSecret: string } | undefined;
+        if (usingPluginAccounts) {
+          const profile = options.profile;
+          if (!profile) throw new Error("请先在设置中添加公众号。");
+          if (settings()?.accounts?.find(({ id }) => id === profile.id) !== profile) {
+            throw new Error("公众号设置已更改，请重新预览。");
+          }
+          const appSecret = options.readAppSecret?.();
+          if (!appSecret) throw new Error("请在本机的插件设置中填写 AppSecret。");
+          target = setAccountRemote(account, profile.remote);
+          credentials = { appId: profile.appId, appSecret };
+        } else {
+          const saved = settings()?.legacy ?? (options.settings ? defaultSettings : undefined);
+          const useOverrides = saved && (account.alias ?? "") === saved.account;
+          if (saved) target = useRemoteSettings(account, useOverrides ? saved : defaultSettings);
+          sshAlias = useOverrides ? saved.remoteAlias.trim() : "";
+          if (target.default_publish_method === "remote-api" && !sshAlias && !target.remote_publish_host?.trim()) {
+            throw new Error("请先在 Publish to WeChat 设置中填写远程 SSH 主机或配置别名。");
+          }
+          const credentialsFile = useOverrides ? saved.credentialsFile : "";
+          credentials = credentialsFile ? credentialsFromFile(workspace, credentialsFile) : undefined;
+          if (!credentials) {
+            try { credentials = loadCredentials(account, workspace); } catch (error) {
+              credentials = credentialsFromFile(workspace, "", (config.accounts?.length ?? 0) <= 1);
+              if (!credentials) throw error;
+            }
           }
         }
         const result = await submitDraft({
