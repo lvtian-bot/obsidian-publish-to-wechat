@@ -32,6 +32,12 @@ interface ParsedResult {
   contentImages: ImageInfo[];
 }
 
+export function resolveDraftTitle(noteName: string, property: unknown, override = ""): string {
+  return stripWrappingQuotes(override)
+    || (typeof property === "string" ? stripWrappingQuotes(property) : "")
+    || noteName;
+}
+
 export async function convertMarkdown(
   markdownPath: string,
   options: {
@@ -49,12 +55,9 @@ export async function convertMarkdown(
 
   const { frontmatter, body } = parseFrontmatter(options.markdown);
 
-  let title = stripWrappingQuotes(options?.title ?? "")
-    || stripWrappingQuotes(frontmatter.title ?? "")
-    || extractTitleFromMarkdown(body);
-  if (!title) {
-    title = path.basename(markdownPath, path.extname(markdownPath));
-  }
+  const noteName = path.basename(markdownPath, path.extname(markdownPath));
+  const title = resolveDraftTitle(noteName, frontmatter.title, options.title);
+  const repeatsTitle = /^#[ \t]+\S/.test(body.trimStart()) && extractTitleFromMarkdown(body) === title;
 
   const author = stripWrappingQuotes(frontmatter.author ?? "");
   const frontmatterSummary = stripWrappingQuotes(frontmatter.description ?? "")
@@ -84,7 +87,7 @@ export async function convertMarkdown(
     mermaidProcessedBody,
     "WECHATIMGPH_",
   );
-  const rewrittenMarkdown = `${serializeFrontmatter(frontmatter)}${rewrittenBody}`;
+  const rewrittenMarkdown = `${serializeFrontmatter({ ...frontmatter, title })}${rewrittenBody}`;
 
   const tempDir = options.tempDir;
   const htmlPath = path.join(tempDir, "temp-article.html");
@@ -92,7 +95,7 @@ export async function convertMarkdown(
   const { html } = await renderMarkdownDocument(rewrittenMarkdown, {
     citeStatus,
     defaultTitle: title,
-    keepTitle: false,
+    keepTitle: !repeatsTitle,
     primaryColor: options.color === ""
       ? resolveMarkdownStyle({ theme: options.theme }).primaryColor
       : resolveColorToken(options.color),

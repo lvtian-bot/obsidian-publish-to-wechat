@@ -8,6 +8,7 @@ import { convertMarkdown } from "./baoyu/md-to-wechat";
 import { detectImageFormatFromBuffer } from "./baoyu/wechat-image-processor";
 import { extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType, type DraftCredentials } from "./baoyu/wechat-api";
 import { readVaultSettings, type PublicationAccount, type VaultSettings } from "./publication-settings";
+export { resolveDraftTitle } from "./baoyu/md-to-wechat";
 export { readSshConnections } from "./ssh-configuration";
 export { normalizeRemoteConfig } from "./baoyu/wechat-remote-publish";
 

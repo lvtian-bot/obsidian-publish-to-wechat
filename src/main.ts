@@ -1,8 +1,8 @@
 import path from "node:path";
 import { createRequire } from "node:module";
-import { App, FileSystemAdapter, ItemView, MarkdownView, Notice, Plugin, Setting, TFile, WorkspaceLeaf } from "obsidian";
+import { App, FileSystemAdapter, ItemView, MarkdownView, Notice, Plugin, Setting, TFile, WorkspaceLeaf, type TextComponent } from "obsidian";
 import { sanitizeVaultSettings, secretName, type VaultSettings } from "./publication-settings";
-import { WechatSettingTab } from "./settings-tab";
+import { addColorOptions, addThemeOptions, WechatSettingTab } from "./settings-tab";
 
 type Publisher = typeof import("./publisher");
 type Prepared = Awaited<ReturnType<Publisher["prepareDraft"]>>;
@@ -22,18 +22,18 @@ class DraftPanel {
   ) {}
 
   render(contentEl: HTMLElement) {
-    const heading = document.createElement("h3");
-    heading.textContent = this.source.basename || this.source.path;
-    contentEl.append(heading);
+    const property = this.app.metadataCache.getFileCache(this.source)?.frontmatter?.title;
+    const defaultTitle = this.publisher.resolveDraftTitle(this.source.basename, property);
     const settings = this.getSettings();
     const prefs = this.publisher.preferences(settings);
     let type: "news" | "newspic" = "news";
     const { accounts } = settings;
     let account = settings.defaultAccount;
-    let theme = prefs.theme;
+    let theme = this.publisher.themes.includes(prefs.theme) ? prefs.theme : "default";
     let color = prefs.color;
     let title = "";
     let cover = "";
+    let titleInput: TextComponent;
     let previewButton: HTMLButtonElement;
     let saveButton: HTMLButtonElement;
     const frame = document.createElement("iframe");
@@ -43,6 +43,7 @@ class DraftPanel {
     frame.hidden = true;
     const status = document.createElement("p");
     status.setAttribute("role", "status");
+    status.addClass("wechat-draft-status");
     const updateButtons = () => {
       previewButton.disabled = this.busy;
       saveButton.disabled = this.busy || !this.prepared || this.prepared.summary.cover === "缺少封面";
@@ -60,22 +61,32 @@ class DraftPanel {
     const controls = document.createElement("div");
     controls.addClass("wechat-draft-controls");
     contentEl.append(controls);
-    new Setting(controls).setName("稿件类型").addDropdown((select) => select
+    const target = document.createElement("div");
+    target.addClass("wechat-draft-target");
+    controls.append(target);
+    new Setting(target).setName("稿件类型").addDropdown((select) => select
       .addOption("news", "文章").addOption("newspic", "贴图").setValue(type)
       .onChange((value) => { type = value as typeof type; invalidate(); }));
-    if (accounts.length > 1) new Setting(controls).setName("公众号").addDropdown((select) => {
+    if (accounts.length > 1) new Setting(target).setName("公众号").addDropdown((select) => {
       for (const { id, name } of accounts) select.addOption(id, name);
       select.setValue(account).onChange((value) => { account = value; invalidate(); });
     });
-    new Setting(controls).setName("标题").addText((input) => input.setPlaceholder("从笔记读取")
-      .onChange((value) => { title = value.trim(); invalidate(); }));
+    new Setting(controls).setName("标题").addText((input) => {
+      titleInput = input;
+      input.setPlaceholder("从笔记读取").setValue(defaultTitle)
+        .onChange((value) => { title = value.trim(); invalidate(); });
+    });
     new Setting(controls).setName("封面").addText((input) => input.setPlaceholder("图片路径或留空自动选择")
       .onChange((value) => { cover = value.trim(); invalidate(); }));
     new Setting(controls).setName("排版").addDropdown((select) => {
-      for (const name of this.publisher.themes) select.addOption(name, name);
+      addThemeOptions(select, this.publisher.themes);
+      select.selectEl.setAttribute("aria-label", "主题");
       select.setValue(theme).onChange((value) => { theme = value; invalidate(); });
-    }).addText((input) => input.setPlaceholder("配色名称或色值").setValue(color)
-      .onChange((value) => { color = value.trim(); invalidate(); }));
+    }).addDropdown((select) => {
+      addColorOptions(select, color);
+      select.selectEl.setAttribute("aria-label", "配色");
+      select.setValue(color).onChange((value) => { color = value; invalidate(); });
+    });
 
     const formControls = Array.from(controls.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select"));
     const setBusy = (busy: boolean) => {
@@ -83,7 +94,9 @@ class DraftPanel {
       for (const control of formControls) control.disabled = busy;
       updateButtons();
     };
-    new Setting(controls)
+    const actions = new Setting(controls);
+    actions.settingEl.addClass("wechat-draft-actions");
+    actions
       .addButton((button) => {
         previewButton = button.buttonEl;
         button.setButtonText("预览").onClick(async () => {
@@ -120,6 +133,7 @@ class DraftPanel {
             frame.srcdoc = this.prepared.previewHtml();
             frame.hidden = false;
             const { title: renderedTitle, account: renderedAccount, imageCount, cover: renderedCover } = this.prepared.summary;
+            titleInput.setValue(renderedTitle);
             status.textContent = `《${renderedTitle}》 · ${renderedAccount} · ${imageCount} 张图片 · ${renderedCover}`;
           } catch (error) {
             this.prepared?.dispose();
@@ -219,6 +233,7 @@ export default class WechatDraftsPlugin extends Plugin {
   root = "";
   settings: VaultSettings = { accounts: [], defaultAccount: "" };
   private writes = Promise.resolve();
+  private loadedPublisher?: Publisher;
 
   readAppSecret(id: string) {
     return this.app.secretStorage.getSecret(secretName(id));
@@ -252,8 +267,14 @@ export default class WechatDraftsPlugin extends Plugin {
   }
 
   publisher(): Publisher {
-    const pluginRequire = createRequire(path.join(this.root, this.manifest.dir!, "main.js"));
-    return pluginRequire("./publisher.cjs") as Publisher;
+    if (!this.loadedPublisher) {
+      const pluginRequire = createRequire(path.join(this.root, this.manifest.dir!, "main.js"));
+      const publisherPath = pluginRequire.resolve("./publisher.cjs");
+      // Obsidian 重载插件时，独立发布模块可能仍留在 Node 的缓存中。
+      delete pluginRequire.cache[publisherPath];
+      this.loadedPublisher = pluginRequire(publisherPath) as Publisher;
+    }
+    return this.loadedPublisher;
   }
 
   async onload() {

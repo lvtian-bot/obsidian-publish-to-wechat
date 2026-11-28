@@ -1,6 +1,6 @@
 # 发布核心
 
-`src/publisher.ts` 以 `prepareDraft` 作为共用入口。它管理稿件配置、路径解析和临时目录，提供预览 HTML、草稿提交方法和清理方法。命令行 `preview` 输出预览摘要，支持另存 HTML。`draft` 成功时输出一行包含 `media_id` 的 JSON。
+`src/publisher.ts` 以 `prepareDraft` 作为共用入口。它管理稿件配置、路径解析和临时目录，提供预览 HTML、草稿提交方法和清理方法。稿件标题按显式标题、笔记的 title 属性、文件名依次取值。正文小节随正文保留，正文开头与稿件标题重复的一级标题会省略。命令行 `preview` 输出预览摘要，支持另存 HTML。`draft` 成功时输出一行包含 `media_id` 的 JSON。
 
 `src/baoyu/` 包含移植后的 Markdown 渲染、图片处理、微信 API 和 SSH 转发代码。依赖锁定在 `package-lock.json`，样式和运行资源由 `build.mjs` 打入 `publisher.cjs`。排版使用随包提供的默认值和本项目的排版设置。打包时关闭上游排版库对外部配置的查找。更新宝玉代码时，要核对资源位置、配置读取、API 接口和许可。 [第三方声明](../../THIRD-PARTY-NOTICES.md)
 

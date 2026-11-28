@@ -1,12 +1,9 @@
 .wechat-draft-view {
   display: flex;
   flex-direction: column;
+  gap: 6px;
   height: 100%;
-}
-
-.wechat-draft-view h3 {
-  margin: 0 0 var(--size-4-2);
-  overflow-wrap: anywhere;
+  min-height: 0;
 }
 
 .wechat-draft-controls {
@@ -15,17 +12,69 @@
   overflow: auto;
 }
 
-.wechat-draft-controls .setting-item-control {
-  flex-wrap: wrap;
+.wechat-draft-target {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr));
+  column-gap: 10px;
 }
 
-.wechat-draft-controls input {
+.wechat-draft-controls .setting-item {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  margin: 0;
+  padding: 3px 0;
+  font-size: var(--font-ui-small);
+}
+
+.wechat-draft-controls .setting-item-info {
+  margin: 0;
+  min-width: 0;
+}
+
+.wechat-draft-controls .setting-item-control {
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+}
+
+.wechat-draft-controls .setting-item-control :is(input, select) {
+  min-width: 0;
   max-width: 100%;
+}
+
+.wechat-draft-controls .setting-item-control input {
+  width: 100%;
+}
+
+.wechat-draft-controls .wechat-draft-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.wechat-draft-controls .wechat-draft-actions .setting-item-info {
+  display: none;
+}
+
+.wechat-draft-view .wechat-draft-status {
+  margin: 0;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.wechat-draft-view .wechat-draft-status:empty {
+  display: none;
 }
 
 .wechat-draft-view .wechat-draft-preview {
   width: 100%;
-  flex: 1 0 240px;
+  min-height: 0;
+  flex: 1 1 0;
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-s);
   background: white;

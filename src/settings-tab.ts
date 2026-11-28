@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { App, Modal, Notice, PluginSettingTab, Setting, SettingGroup, type Plugin } from "obsidian";
+import { App, Modal, Notice, PluginSettingTab, Setting, SettingGroup, type DropdownComponent, type Plugin } from "obsidian";
 import { defaultRemote, type PublicationAccount, type RemoteSettings, type VaultSettings } from "./publication-settings";
 
 type Publisher = typeof import("./publisher");
@@ -19,6 +19,15 @@ const colors: Record<string, string> = {
   purple: "紫色", sky: "天蓝色", rose: "玫瑰色", olive: "橄榄绿", black: "黑色",
   gray: "灰色", pink: "粉色", red: "红色", orange: "橙色",
 };
+
+export function addThemeOptions(select: DropdownComponent, themes: readonly string[]) {
+  for (const theme of themes) select.addOption(theme, themeLabels[theme] ?? theme);
+}
+
+export function addColorOptions(select: DropdownComponent, current: string) {
+  for (const [value, label] of Object.entries(colors)) select.addOption(value, label);
+  if (!Object.hasOwn(colors, current)) select.addOption(current, current);
+}
 
 export class WechatSettingTab extends PluginSettingTab {
   private accountId = "";
@@ -177,14 +186,13 @@ export class WechatSettingTab extends PluginSettingTab {
     const publisher = this.plugin.publisher();
     const { theme, color } = publisher.preferences(this.plugin.settings);
     group.addSetting((row) => row.setName("默认主题").setDesc("打开发布面板时自动选用。").addDropdown((select) => {
-      for (const name of publisher.themes) select.addOption(name, themeLabels[name] ?? name);
+      addThemeOptions(select, publisher.themes);
       select.setValue(publisher.themes.includes(theme) ? theme : "default")
         .onChange(async (value) => { try { await this.plugin.updateSettings((settings) => ({ ...settings, theme: value })); }
           catch { select.setValue(this.plugin.settings.theme ?? theme); new Notice("无法保存默认主题。"); } });
     }));
     group.addSetting((row) => row.setName("默认配色").addDropdown((select) => {
-      for (const [value, label] of Object.entries(colors)) select.addOption(value, label);
-      if (!Object.hasOwn(colors, color)) select.addOption(color, color);
+      addColorOptions(select, color);
       select.setValue(color)
         .onChange(async (value) => { try { await this.plugin.updateSettings((settings) => ({ ...settings, color: value })); }
           catch { select.setValue(this.plugin.settings.color ?? color); new Notice("无法保存默认配色。"); } });
