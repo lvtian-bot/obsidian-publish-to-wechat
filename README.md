@@ -4,7 +4,7 @@
 
 ## 安装与手动操作
 
-1. 使用 Obsidian 1.11.5 或更新版本。解压安装包，把整个 `publish-to-wechat` 文件夹放到笔记库的 `.obsidian/plugins/` 下。
+1. 使用 Obsidian 1.11.5 或更新版本。下载并解压 `publish-to-wechat-X.Y.Z.zip`，把整个 `publish-to-wechat` 文件夹放到笔记库的 `.obsidian/plugins/` 下。 [下载完整安装包](https://github.com/lvtian-bot/obsidian-publish-to-wechat/releases)
 2. 在 Obsidian 的第三方插件设置中启用 Publish to WeChat。
 3. 在「设置 → Publish to WeChat」添加公众号。首次启用时账号列表为空，可先预览笔记。
 4. 打开 Markdown 笔记，点击左侧工具栏的纸飞机图标，或在命令面板选择「预览并发布到公众号」。右侧打开发布面板。点击「预览」后可以对照原文核对排版，再点击「发布到公众号」。

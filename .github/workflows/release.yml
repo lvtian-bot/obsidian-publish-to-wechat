@@ -1,0 +1,38 @@
+name: Release Publish to WeChat
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: 核对版本和发布说明
+        run: |
+          node -e 'if (process.env.GITHUB_REF_NAME !== require("./manifest.json").version) throw new Error("标签与插件版本不一致")'
+          awk -v heading="## $GITHUB_REF_NAME" '
+            $0 == heading { in_release = 1; next }
+            /^## / && in_release { exit }
+            in_release { print }
+          ' docs/TODO-ARCHIVE.md > "$RUNNER_TEMP/release-notes.md"
+          grep -q '[^[:space:]]' "$RUNNER_TEMP/release-notes.md"
+      - run: npm ci
+      - run: npm test
+      - name: 发布完整安装包
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist/publish-to-wechat-$GITHUB_REF_NAME.zip" \
+            --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
