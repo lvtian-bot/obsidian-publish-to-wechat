@@ -96,7 +96,7 @@ function fakeFetch(calls, mode, expectedType) {
           assert.equal(article.thumb_media_id, "fixture-image");
           assert.match(article.content, /mmbiz\.qpic\.cn\/fixture\.jpg/);
           assert.doesNotMatch(article.content, /WECHATIMGPH/);
-          assert.doesNotMatch(article.content, /<body\b|max-width:390px|zoom:/);
+          assert.doesNotMatch(article.content, /<body\b|max-width:375px|zoom:/);
         } else {
           assert.deepEqual(article.image_info.image_list, [{ image_media_id: "fixture-image" }]);
         }
@@ -499,12 +499,12 @@ test("Obsidian 用 BRAT 的三个文件完成预览和提交，并用插件设�
   assert.equal(document.querySelector('[role="status"]').textContent, "");
   const previewFrame = document.querySelector("iframe");
   assert.ok(previewFrame.classList.contains("wechat-draft-preview-phone"));
-  assert.equal(previewFrame.style.getPropertyValue("--wechat-article-preview-width"), "390px");
+  assert.equal(previewFrame.style.getPropertyValue("--wechat-article-preview-width"), "375px");
   assert.match(previewFrame.getAttribute("sandbox"), /^allow-same-origin$/);
   const phonePreview = new JSDOM(previewFrame.srcdoc);
   assert.equal(phonePreview.window.document.body.style.paddingLeft, "20px");
   assert.equal(phonePreview.window.document.body.style.paddingRight, "20px");
-  assert.equal(phonePreview.window.document.body.style.maxWidth, "390px");
+  assert.equal(phonePreview.window.document.body.style.maxWidth, "375px");
   assert.equal(previewFrame.style.getPropertyValue("--wechat-preview-zoom"), "0.875");
   assert.doesNotMatch(previewFrame.srcdoc, /body\{zoom:/);
   const previewImage = phonePreview.window.document.querySelector("img");

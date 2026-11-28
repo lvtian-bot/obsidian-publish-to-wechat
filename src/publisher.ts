@@ -35,7 +35,8 @@ export interface DraftOptions {
 
 export const themes = ["default", "grace", "simple", "modern"];
 export const defaultTypography = { theme: "default", color: "sky" } as const;
-export const articlePreviewWidth = 390;
+// 小米 17 的竖屏宽 1220 物理像素，按实测 3.25 倍显示比例取约 375 CSS px。
+export const articlePreviewWidth = 375;
 const articlePagePadding = 20;
 const sidebarBodyFontSize = 14;
 
