@@ -13,7 +13,7 @@ const { id, name, version } = require("../manifest.json");
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSHcAAAAASUVORK5CYII=", "base64");
 const webp = Buffer.from("UklGRjIAAABXRUJQVlA4ICYAAABQAQCdASoIAAgAAUAmJQBOgC6gAP75Tz/ih5rewdydcXNkN4AAAA==", "base64");
 
-function install(context) {
+function install(context, { brat = false } = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "wechat-draft-test-"));
   context.after(() => fs.rmSync(temp, { force: true, recursive: true }));
   const archive = unzipSync(fs.readFileSync(`dist/${id}-${version}.zip`));
@@ -28,7 +28,17 @@ function install(context) {
   const plugins = path.join(workspace, ".obsidian", "plugins");
   const plugin = path.join(plugins, id);
   fs.mkdirSync(plugin, { recursive: true });
-  for (const [name, bytes] of Object.entries(archive)) fs.writeFileSync(path.join(plugins, name), bytes);
+  if (brat) {
+    for (const file of ["main.js", "manifest.json", "styles.css"]) {
+      fs.copyFileSync(path.join("dist", id, file), path.join(plugin, file));
+    }
+    const bundledLicenses = fs.readFileSync(path.join(plugin, "main.js"), "utf8").split("*/", 1)[0];
+    assert.match(bundledLicenses, /Copyright \(c\) 2026 Jim Liu/);
+    assert.match(bundledLicenses, /Copyright \(C\) 2025 Doocs/);
+    assert.match(bundledLicenses, /Copyright \(c\) 2014 - 2022 Knut Sveidqvist/);
+  } else {
+    for (const [name, bytes] of Object.entries(archive)) fs.writeFileSync(path.join(plugins, name), bytes);
+  }
   const notes = path.join(workspace, "发布稿", "十一月");
   const attachments = path.join(workspace, "Attachments");
   fs.mkdirSync(notes, { recursive: true });
@@ -283,8 +293,9 @@ test("缺少图片在调用微信之前报错", (context) => {
   assert.deepEqual(result.calls, []);
 });
 
-test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版", async (context) => {
-  const installation = install(context);
+test("Obsidian 用 BRAT 的三个文件完成预览和提交，并用插件设置管理账号、SSH 和排版", async (context) => {
+  const installation = install(context, { brat: true });
+  assert.equal(fs.existsSync(installation.cli), false);
   writeLegacyConfig(installation);
   fs.writeFileSync(installation.note, installation.markdown.replace("# 草稿联调", "## 正文小节\n\n# **一级标题**"));
   const dom = new JSDOM("<body></body>");
@@ -414,8 +425,6 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
     if (name === "obsidian") return { FileSystemAdapter, ItemView, Plugin, PluginSettingTab, Setting, SettingGroup, Notice, MarkdownView: class {} };
     return previousLoad.call(this, name, ...args);
   };
-  const cachedPublisher = require(installation.cli);
-  require.cache[installation.cli].exports = { ...cachedPublisher, noteDraftTitle: () => "重载前的标题" };
   const plugin = new (require(path.join(installation.plugin, "main.js")).default)();
   plugin.manifest = { dir: `.obsidian/plugins/${id}` };
   let activeFile = null;

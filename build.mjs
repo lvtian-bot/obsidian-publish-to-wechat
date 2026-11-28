@@ -69,13 +69,6 @@ const themeFiles = {
   },
 };
 
-fs.mkdirSync(output, { recursive: true });
-const common = { bundle: true, format: "cjs", platform: "node", target: "node20", legalComments: "inline", minify: true };
-await Promise.all([
-  build({ ...common, entryPoints: ["src/main.ts"], external: ["obsidian"], outfile: `${output}/main.js` }),
-  build({ ...common, entryPoints: ["src/publisher.ts"], plugins: [bundledAssets], loader: { ".wasm": "binary" }, outfile: `${output}/publisher.cjs` }),
-]);
-
 const notices = [
   read("THIRD-PARTY-NOTICES.md"),
   read("src/baoyu/LICENSE"),
@@ -88,7 +81,19 @@ for (const [directory, metadata] of Object.entries(lock.packages)) {
   if (!license) continue;
   notices.push(`${directory.replace(/^.*node_modules\//, "")} ${metadata.version}\n\n${read(path.join(directory, license))}`);
 }
-fs.writeFileSync(`${output}/LICENSES.txt`, notices.join("\n\n----------------------------------------\n\n"));
+const licenseText = notices.join("\n\n----------------------------------------\n\n");
+// BRAT 只下载插件入口、清单和样式，随入口保留相同的许可声明。
+const licenseBanner = `/*!\n${licenseText.replaceAll("*/", "* /")}\n*/`;
+fs.mkdirSync(output, { recursive: true });
+const common = {
+  bundle: true, format: "cjs", platform: "node", target: "node20", legalComments: "inline", minify: true,
+  plugins: [bundledAssets], loader: { ".wasm": "binary" },
+};
+await Promise.all([
+  build({ ...common, entryPoints: ["src/main.ts"], external: ["obsidian"], outfile: `${output}/main.js`, banner: { js: licenseBanner } }),
+  build({ ...common, entryPoints: ["src/publisher.ts"], outfile: `${output}/publisher.cjs` }),
+]);
+fs.writeFileSync(`${output}/LICENSES.txt`, licenseText);
 for (const file of ["manifest.json", "styles.css", "README.md"]) fs.copyFileSync(file, `${output}/${file}`);
 
 const names = ["main.js", "publisher.cjs", "manifest.json", "styles.css", "README.md", "LICENSES.txt"];

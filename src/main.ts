@@ -1,5 +1,4 @@
 import path from "node:path";
-import { createRequire } from "node:module";
 import { App, FileSystemAdapter, ItemView, MarkdownView, Notice, Plugin, Setting, TFile, WorkspaceLeaf, type TextComponent } from "obsidian";
 import { sanitizeVaultSettings, secretName, type VaultSettings } from "./publication-settings";
 import { addColorOptions, addThemeOptions, WechatSettingTab } from "./settings-tab";
@@ -290,7 +289,6 @@ export default class WechatDraftsPlugin extends Plugin {
   root = "";
   settings: VaultSettings = sanitizeVaultSettings(null);
   private writes = Promise.resolve();
-  private loadedPublisher?: Publisher;
 
   readAppSecret(id: string) {
     return this.app.secretStorage.getSecret(secretName(id));
@@ -327,14 +325,8 @@ export default class WechatDraftsPlugin extends Plugin {
   }
 
   publisher(): Publisher {
-    if (!this.loadedPublisher) {
-      const pluginRequire = createRequire(path.join(this.root, this.manifest.dir!, "main.js"));
-      const publisherPath = pluginRequire.resolve("./publisher.cjs");
-      // Obsidian 重载插件时，独立发布模块可能仍留在 Node 的缓存中。
-      delete pluginRequire.cache[publisherPath];
-      this.loadedPublisher = pluginRequire(publisherPath) as Publisher;
-    }
-    return this.loadedPublisher;
+    // esbuild 将共用核心打入 main.js，打开面板或设置时才初始化。
+    return require("./publisher") as Publisher;
   }
 
   async onload() {

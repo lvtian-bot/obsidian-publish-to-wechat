@@ -2,16 +2,16 @@
 
 在 Obsidian 中预览笔记并存入微信公众号草稿箱。命令行可在 Obsidian 关闭时提交，两个入口共用同一套排版和发布逻辑。支持公众号文章和微信图片消息草稿。
 
-## 安装与手动操作
+## 安装与使用
 
-1. 使用 Obsidian 1.11.5 或更新版本。下载并解压 `publish-to-wechat-X.Y.Z.zip`，把整个 `publish-to-wechat` 文件夹放到笔记库的 `.obsidian/plugins/` 下。 [下载完整安装包](https://github.com/lvtian-bot/obsidian-publish-to-wechat/releases)
+1. 使用 Obsidian 1.11.5 或更新版本。在 BRAT 中选择「Add beta plugin」，添加仓库 `lvtian-bot/obsidian-publish-to-wechat`。
 2. 在 Obsidian 的第三方插件设置中启用 Publish to WeChat。
 3. 在「设置 → Publish to WeChat」添加公众号。首次启用时账号列表为空，可先预览笔记。
 4. 打开 Markdown 笔记，点击左侧工具栏的纸飞机图标，或在命令面板选择「预览并发布到公众号」。右侧打开发布面板。点击「预览」后可以对照原文核对排版，再点击「发布到公众号」。
 
 ## AI 命令行
 
-使用 Node.js 22 或更新版本。下列示例以插件目录为当前目录，也可使用 `publisher.cjs` 的绝对路径。执行 `draft` 时，调用方需按下文通过标准输入提供凭据。
+使用 Node.js 22 或更新版本。从 GitHub Release 下载并解压 `publish-to-wechat-X.Y.Z.zip`，在解压后的 `publish-to-wechat` 文件夹内运行下列命令，也可使用 `publisher.cjs` 的绝对路径。执行 `draft` 时，调用方需按下文通过标准输入提供凭据。 [下载命令行工具](https://github.com/lvtian-bot/obsidian-publish-to-wechat/releases)
 
 ```text
 node publisher.cjs preview "文章.md" --output "预览.html"
@@ -32,4 +32,4 @@ node publisher.cjs draft "贴图.md" --type newspic --credentials-stdin
 
 ## 第三方代码与致谢
 
-本项目基于 Jim Liu（宝玉）的 `baoyu-post-to-wechat` 改造，复用了它的排版、图片处理、草稿提交及 SSH 转发代码，并新增了 Obsidian 界面和共用命令行入口。宝玉的原版权声明和 MIT 许可保留在源码中，随安装包的 `LICENSES.txt` 分发。该文件也收录了 `baoyu-md` 所用 Doocs 代码及其他依赖的许可。 [宝玉上游项目](https://github.com/JimLiu/baoyu-skills) · [上游许可](https://github.com/JimLiu/baoyu-skills/blob/main/LICENSE)
+本项目基于 Jim Liu（宝玉）的 `baoyu-post-to-wechat` 改造，复用了它的排版、图片处理、草稿提交及 SSH 转发代码，并新增了 Obsidian 界面和共用命令行入口。宝玉、Doocs 及其他依赖的版权声明和许可收录在插件入口 `main.js` 和 ZIP 内的 `LICENSES.txt` 中。 [宝玉上游项目](https://github.com/JimLiu/baoyu-skills) · [上游许可](https://github.com/JimLiu/baoyu-skills/blob/main/LICENSE)
