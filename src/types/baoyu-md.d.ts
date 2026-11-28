@@ -27,7 +27,7 @@ export function renderMarkdownDocument(markdown: string, options?: {
   keepTitle?: boolean;
   primaryColor?: string;
   theme?: string;
-}): Promise<{ html: string }>;
+}): Promise<{ html: string; style: { fontSize: string } }>;
 export function replaceMarkdownImagesWithPlaceholders(markdown: string, prefix: string): { images: ImagePlaceholder[]; markdown: string };
 export function resolveColorToken(value?: string): string | undefined;
 export function resolveContentImages(images: ImagePlaceholder[], baseDir: string, tempDir: string): Promise<Array<ImagePlaceholder & { localPath: string }>>;

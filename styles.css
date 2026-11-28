@@ -12,12 +12,6 @@
   overflow: auto;
 }
 
-.wechat-draft-target {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr));
-  column-gap: 10px;
-}
-
 .wechat-draft-controls .setting-item {
   display: grid;
   grid-template-columns: 4.5em minmax(0, 1fr);
@@ -51,13 +45,12 @@
   width: 100%;
 }
 
-.wechat-draft-controls .wechat-draft-actions {
-  display: flex;
-  justify-content: flex-end;
+.wechat-draft-controls :is(.wechat-draft-target, .wechat-draft-typography) .setting-item-control {
+  flex-wrap: wrap;
 }
 
-.wechat-draft-controls .wechat-draft-actions .setting-item-info {
-  display: none;
+.wechat-draft-controls .wechat-draft-save {
+  margin-inline-start: auto;
 }
 
 .wechat-draft-view .wechat-draft-status {

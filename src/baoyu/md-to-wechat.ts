@@ -75,7 +75,7 @@ export async function convertMarkdown(
     citeStatus?: boolean;
     preview?: {
       signal: AbortSignal;
-      onRendered: (html: string, placeholders: string[]) => void;
+      onRendered: (html: string, placeholders: string[], fontSize: string) => void;
       onImage: (image: ImageInfo) => Promise<void>;
     };
   },
@@ -124,7 +124,7 @@ export async function convertMarkdown(
   const tempDir = options.tempDir;
   const htmlPath = path.join(tempDir, "temp-article.html");
 
-  const { html } = await renderMarkdownDocument(rewrittenMarkdown, {
+  const { html, style } = await renderMarkdownDocument(rewrittenMarkdown, {
     citeStatus,
     defaultTitle: title,
     keepTitle: !repeatsTitle,
@@ -137,7 +137,7 @@ export async function convertMarkdown(
 
   const preview = options.preview;
   preview?.signal.throwIfAborted();
-  preview?.onRendered(html, images.map(({ placeholder }) => placeholder));
+  preview?.onRendered(html, images.map(({ placeholder }) => placeholder), style.fontSize);
 
   const contentImages: ImageInfo[] = [];
   let failed: { error: unknown } | undefined;
