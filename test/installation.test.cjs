@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const http = require("node:http");
 const path = require("node:path");
 const os = require("node:os");
 const Module = require("node:module");
@@ -85,6 +86,7 @@ function fakeFetch(calls, mode, expectedType) {
           assert.equal(article.thumb_media_id, "fixture-image");
           assert.match(article.content, /mmbiz\.qpic\.cn\/fixture\.jpg/);
           assert.doesNotMatch(article.content, /WECHATIMGPH/);
+          assert.doesNotMatch(article.content, /<body\b|max-width:390px/);
         } else {
           assert.deepEqual(article.image_info.image_list, [{ image_media_id: "fixture-image" }]);
         }
@@ -463,8 +465,22 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   await preview.run();
   assert.equal(save.disabled, false, document.body.textContent);
   assert.match(document.querySelector('[role="status"]').textContent, /未配置公众号/);
-  assert.match(document.querySelector("iframe").srcdoc, /data:image\/webp/);
-  assert.doesNotMatch(document.querySelector("iframe").srcdoc, /font-size:\s*99px/);
+  const previewFrame = document.querySelector("iframe");
+  assert.ok(previewFrame.classList.contains("wechat-draft-preview-phone"));
+  assert.equal(previewFrame.style.getPropertyValue("--wechat-article-preview-width"), "390px");
+  assert.match(previewFrame.getAttribute("sandbox"), /^allow-same-origin$/);
+  const phonePreview = new JSDOM(previewFrame.srcdoc);
+  assert.equal(phonePreview.window.document.body.style.paddingLeft, "20px");
+  assert.equal(phonePreview.window.document.body.style.paddingRight, "20px");
+  assert.equal(phonePreview.window.document.body.style.maxWidth, "390px");
+  const previewImage = phonePreview.window.document.querySelector("img");
+  assert.match(previewImage.dataset.wechatPreviewImage, /^WECHATIMGPH_/);
+  Object.defineProperty(previewFrame, "contentDocument", { value: phonePreview.window.document });
+  previewFrame.dispatchEvent(new dom.window.Event("load"));
+  assert.match(previewImage.src, /^data:image\/webp/);
+  assert.equal(previewImage.style.width, "100%");
+  phonePreview.window.close();
+  assert.doesNotMatch(previewFrame.srcdoc, /font-size:\s*99px/);
   assert.deepEqual(calls, []);
   await save.run();
   assert.equal(save.disabled, true);
@@ -557,4 +573,46 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   assert.equal(button("恢复默认排版").disabled, true);
   assert.deepEqual(plugin.saved.accounts, savedAccounts);
   assert.deepEqual(plugin.saved.titleSources, savedTitleSources);
+
+  const { promise: imageRequested, resolve: holdResponse } = Promise.withResolvers();
+  const server = http.createServer((request, response) => {
+    if (request.url === "/slow.png") holdResponse(response);
+    else response.writeHead(200, { "Content-Type": "image/png" }).end(png);
+  });
+  context.after(() => { server.closeAllConnections(); server.close(); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  fs.writeFileSync(installation.note, [
+    installation.markdown, `![慢图](${base}/slow.png)`, `![下一张](${base}/next.png)`,
+  ].join("\n\n"));
+  fileOpened({ ...activeFile });
+  const [progressivePreview, progressiveSave] = document.querySelectorAll("button");
+  const completion = progressivePreview.run();
+  const blockedImage = await imageRequested;
+  try {
+    const frame = document.querySelector("iframe");
+    assert.equal(frame.hidden, false);
+    assert.match(frame.srcdoc, /一段测试正文/);
+    assert.equal(progressiveSave.disabled, true);
+    const previewDoc = new JSDOM(frame.srcdoc);
+    try {
+      Object.defineProperty(frame, "contentDocument", { value: previewDoc.window.document });
+      frame.dispatchEvent(new dom.window.Event("load"));
+      const nodes = [...previewDoc.window.document.querySelectorAll("img")];
+      assert.match(nodes[0].src, /^data:image\/webp/);
+      assert.equal(nodes[1].hasAttribute("src"), false);
+      blockedImage.writeHead(503).end();
+      await completion;
+      assert.equal(frame.hidden, false);
+      assert.equal(progressiveSave.disabled, true);
+      assert.equal(nodes[1].hasAttribute("src"), false);
+      assert.match(nodes[2].src, /^data:image\/png/);
+      assert.match(document.querySelector('[role="status"]').textContent, /503/);
+    } finally {
+      previewDoc.window.close();
+    }
+  } finally {
+    if (!blockedImage.writableEnded) blockedImage.end();
+    await completion;
+  }
 });

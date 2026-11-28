@@ -290,7 +290,7 @@ async function uploadImagesInHtml(
         uploadedBySource.set(imagePath, resp);
       }
 
-      const replacementTag = `<img src="${resp.url}" style="display: block; width: 100%; margin: 1.5em auto;">`;
+      const replacementTag = articleImageTag(resp.url);
       updatedHtml = replaceAllPlaceholders(updatedHtml, image.placeholder, replacementTag);
       const shouldUploadMaterial = articleType === "newspic" || (collectNewsCoverFallback && !firstCoverMediaId);
       if (shouldUploadMaterial) {
@@ -373,6 +373,10 @@ async function publishToDraft(
   }
 
   return data;
+}
+
+export function articleImageTag(source: string): string {
+  return `<img src="${source}" style="display: block; width: 100%; margin: 1.5em auto;">`;
 }
 
 export function replaceAllPlaceholders(html: string, placeholder: string, replacement: string): string {

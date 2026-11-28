@@ -6,7 +6,7 @@ import { parseArgs } from "node:util";
 import { COLOR_PRESETS, parseFrontmatter, resolveMarkdownStyle } from "baoyu-md";
 import { convertMarkdown } from "./baoyu/md-to-wechat";
 import { detectImageFormatFromBuffer } from "./baoyu/wechat-image-processor";
-import { extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType, type DraftCredentials } from "./baoyu/wechat-api";
+import { articleImageTag, extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType, type DraftCredentials } from "./baoyu/wechat-api";
 import { readVaultSettings, type PublicationAccount, type VaultSettings } from "./publication-settings";
 export { noteDraftTitle } from "./baoyu/md-to-wechat";
 export { readSshConnections } from "./ssh-configuration";
@@ -26,10 +26,17 @@ export interface DraftOptions {
   type?: ArticleType;
   cite?: boolean;
   resolveImage?: (reference: string) => string | undefined;
+  progressivePreview?: {
+    signal: AbortSignal;
+    onDocument: (html: string) => void;
+    onImage: (placeholder: string, source: string) => void;
+  };
 }
 
 export const themes = ["default", "grace", "simple", "modern"];
 export const defaultTypography = { theme: "default", color: "sky" } as const;
+export const articlePreviewWidth = 390;
+const articlePagePadding = 20;
 
 export function workspaceFor(file: string): string {
   let directory = path.dirname(path.resolve(file));
@@ -94,10 +101,16 @@ function imageResolver(options: DraftOptions, noteDirectory: string, workspace: 
   };
 }
 
-function encodeImage(filename: string): string {
-  const buffer = fs.readFileSync(filename);
+function encodeImage(buffer: Buffer): string {
   const mime = detectImageFormatFromBuffer(buffer)?.contentType ?? "application/octet-stream";
   return `data:${mime};base64,${buffer.toString("base64")}`;
+}
+
+function previewDocument(html: string, phone: boolean): string {
+  const preview = phone
+    ? `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html{scrollbar-width:none}</style></head><body style="box-sizing:border-box;max-width:${articlePreviewWidth}px;margin:0 auto;padding:${articlePagePadding}px;background:#fff;color:#333;overflow-wrap:break-word">${extractHtmlContent(html)}</body></html>`
+    : html;
+  return preview.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">`);
 }
 
 export async function prepareDraft(options: DraftOptions) {
@@ -125,9 +138,26 @@ export async function prepareDraft(options: DraftOptions) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "publish-to-wechat-"));
   const dispose = () => fs.rmSync(tempDir, { recursive: true, force: true });
   try {
+    const progress = options.progressivePreview;
     const rendered = await convertMarkdown(file, {
       markdown, title: options.title, titleSources: settings.titleSources, theme, color,
       citeStatus: options.cite ?? (articleType === "news"), tempDir, resolveLocalImage,
+      preview: progress && {
+        signal: progress.signal,
+        onRendered: (html, placeholders) => {
+          let preview = previewDocument(html, articleType === "news");
+          for (const placeholder of placeholders) {
+            const tag = `<img data-wechat-preview-image="${placeholder}" style="display:block;width:100%;min-height:72px;margin:1.5em auto;background:#f2f2f2;">`;
+            preview = replaceAllPlaceholders(preview, placeholder, tag);
+          }
+          progress.onDocument(preview);
+        },
+        onImage: async (image) => {
+          const buffer = await fs.promises.readFile(image.localPath);
+          progress.signal.throwIfAborted();
+          progress.onImage(image.placeholder, encodeImage(buffer));
+        },
+      },
     });
     const html = fs.readFileSync(rendered.htmlPath, "utf8");
     const body = extractHtmlContent(html);
@@ -143,12 +173,15 @@ export async function prepareDraft(options: DraftOptions) {
       imageCount: images.length,
       cover: articleType === "newspic" ? "首张贴图" : coverPath ? "指定封面" : images.length ? "首张正文图片" : "缺少封面",
     };
-    const previewHtml = () => {
-      let preview = html;
+    const previewHtml = (layout: "document" | "phone" = "document") => {
+      const phone = layout === "phone" && articleType === "news";
+      let preview = previewDocument(html, phone);
       for (const image of images) {
-        preview = replaceAllPlaceholders(preview, image.placeholder, `<img src="${encodeImage(image.localPath)}" style="display:block;max-width:100%;margin:1.5em auto;">`);
+        const source = encodeImage(fs.readFileSync(image.localPath));
+        const tag = phone ? articleImageTag(source) : `<img src="${source}" style="display:block;max-width:100%;margin:1.5em auto;">`;
+        preview = replaceAllPlaceholders(preview, image.placeholder, tag);
       }
-      return preview.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">`);
+      return preview;
     };
     let submitted = false;
     return {
