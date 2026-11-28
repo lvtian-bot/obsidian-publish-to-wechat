@@ -1,0 +1,32 @@
+.wechat-draft-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.wechat-draft-view h3 {
+  margin: 0 0 var(--size-4-2);
+  overflow-wrap: anywhere;
+}
+
+.wechat-draft-controls {
+  flex: 0 1 auto;
+  max-height: 48%;
+  overflow: auto;
+}
+
+.wechat-draft-controls .setting-item-control {
+  flex-wrap: wrap;
+}
+
+.wechat-draft-controls input {
+  max-width: 100%;
+}
+
+.wechat-draft-view .wechat-draft-preview {
+  width: 100%;
+  flex: 1 0 240px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: white;
+}
