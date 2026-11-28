@@ -12,9 +12,9 @@ interface MermaidOptions {
 }
 
 // 项目使用 baoyu-md 0.1.1 的预构建包及以下公开接口。
+export const COLOR_PRESETS: Readonly<Record<string, string>>;
 export function cleanSummaryText(value: string): string;
 export function extractSummaryFromBody(body: string, maxLength: number): string;
-export function extractTitleFromMarkdown(markdown: string): string;
 export function parseFrontmatter(content: string): { frontmatter: Record<string, string>; body: string };
 export function preprocessMermaidInMarkdown(markdown: string, options: {
   baseDir: string;

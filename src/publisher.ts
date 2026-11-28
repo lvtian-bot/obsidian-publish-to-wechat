@@ -3,11 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
-import { parseFrontmatter } from "baoyu-md";
+import { COLOR_PRESETS, parseFrontmatter, resolveMarkdownStyle } from "baoyu-md";
 import { convertMarkdown } from "./baoyu/md-to-wechat";
 import { detectImageFormatFromBuffer } from "./baoyu/wechat-image-processor";
 import { extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType, type DraftCredentials } from "./baoyu/wechat-api";
 import { readVaultSettings, type PublicationAccount, type VaultSettings } from "./publication-settings";
+export { noteDraftTitle } from "./baoyu/md-to-wechat";
 export { readSshConnections } from "./ssh-configuration";
 export { normalizeRemoteConfig } from "./baoyu/wechat-remote-publish";
 
@@ -28,6 +29,7 @@ export interface DraftOptions {
 }
 
 export const themes = ["default", "grace", "simple", "modern"];
+export const defaultTypography = { theme: "default", color: "sky" } as const;
 
 export function workspaceFor(file: string): string {
   let directory = path.dirname(path.resolve(file));
@@ -43,7 +45,15 @@ export function workspaceFor(file: string): string {
 }
 
 export function preferences(vault: VaultSettings) {
-  return { theme: vault.theme || "default", color: vault.color ?? "" };
+  const theme = vault.theme && themes.includes(vault.theme) ? vault.theme : defaultTypography.theme;
+  const savedColor = vault.color?.trim();
+  if (savedColor) return { theme, color: savedColor };
+  if (theme === defaultTypography.theme) return defaultTypography;
+
+  // 原来没有保存配色时，保留该主题在升级前实际使用的主色。
+  const primaryColor = resolveMarkdownStyle({ theme }).primaryColor;
+  const preset = Object.entries(COLOR_PRESETS).find(([, color]) => color === primaryColor);
+  return { theme, color: preset?.[0] ?? primaryColor };
 }
 
 function isFile(filename: string): boolean {
@@ -97,7 +107,8 @@ export async function prepareDraft(options: DraftOptions) {
   if (!fs.statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) throw new Error("找不到笔记库目录");
   const noteDirectory = path.dirname(file);
   const { profile } = options;
-  const defaults = preferences(options.settings());
+  const settings = options.settings();
+  const defaults = preferences(settings);
   const theme = options.theme || defaults.theme;
   if (!themes.includes(theme)) throw new Error(`未知排版主题：${theme}`);
   const articleType = options.type ?? "news";
@@ -114,7 +125,10 @@ export async function prepareDraft(options: DraftOptions) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "publish-to-wechat-"));
   const dispose = () => fs.rmSync(tempDir, { recursive: true, force: true });
   try {
-    const rendered = await convertMarkdown(file, { markdown, title: options.title, theme, color, citeStatus: options.cite ?? (articleType === "news"), tempDir, resolveLocalImage });
+    const rendered = await convertMarkdown(file, {
+      markdown, title: options.title, titleSources: settings.titleSources, theme, color,
+      citeStatus: options.cite ?? (articleType === "news"), tempDir, resolveLocalImage,
+    });
     const html = fs.readFileSync(rendered.htmlPath, "utf8");
     const body = extractHtmlContent(html);
     const images = rendered.contentImages;

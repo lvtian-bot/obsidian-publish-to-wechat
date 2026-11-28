@@ -35,7 +35,7 @@ function install(context) {
   fs.writeFileSync(path.join(attachments, "图片.webp"), webp);
   fs.writeFileSync(path.join(attachments, "封面.png"), png);
   const note = path.join(notes, "测试 文章.md");
-  const markdown = "---\ncover: Attachments/封面.png\nauthor: 测试作者\n---\n# 草稿联调\n\n一段测试正文。\n\n![[Attachments/图片.webp]]\n";
+  const markdown = "---\ncover: Attachments/封面.png\ntitle: 草稿联调\nauthor: 测试作者\n---\n# 草稿联调\n\n一段测试正文。\n\n![[Attachments/图片.webp]]\n";
   fs.writeFileSync(note, markdown);
   return { temp, plugin, workspace, note, markdown, cli: path.join(plugin, "publisher.cjs") };
 }
@@ -127,6 +127,36 @@ test("从独立解压目录运行 AI 预览，保留原稿并解析根目录图�
   assert.deepEqual(result.calls, []);
 });
 
+test("稿件标题按设置顺序取值，手动标题优先，一级标题忽略代码块和二级标题", (context) => {
+  const installation = install(context);
+  const draft = installation.markdown.replace("# 草稿联调", "## **一、决定**");
+  const bodyWithHeading = draft.replace("一段测试正文。", [
+    "> # 引用里的标题", "", "```md", "# 代码里的标题", "```", "",
+    "# **实际标题**", "", "# 后续一级标题", "", "一段测试正文。",
+  ].join("\n"));
+  const property = "title: 笔记属性\n";
+  const headingFirst = ["heading", "property", "filename"];
+  const cases = [
+    { name: "文件名", property: "", expected: "测试 文章" },
+    { name: "笔记属性", property, expected: "笔记属性" },
+    { name: "文件名优先", property, order: ["filename", "property", "heading"], expected: "测试 文章" },
+    { name: "一级标题优先", property, order: headingFirst, markdown: bodyWithHeading, expected: "实际标题" },
+    { name: "找不到一级标题", property, order: headingFirst, expected: "笔记属性" },
+    { name: "显式标题", property, order: headingFirst, markdown: bodyWithHeading, args: ["--title", "稿件标题"], expected: "稿件标题" },
+  ];
+  for (const { name, property, order, markdown = draft, args = [], expected } of cases) {
+    fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ titleSources: order }));
+    fs.writeFileSync(installation.note, markdown.replace("title: 草稿联调\n", property));
+    const output = path.join(installation.temp, name + ".html");
+    const result = runCli(installation, "preview", { extra: [...args, "--output", output] });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).title, expected);
+    const html = fs.readFileSync(output, "utf8");
+    assert.equal(new JSDOM(html).window.document.title, expected);
+    assert.match(html, /<h2[^>]*>.*一、决定/);
+  }
+});
+
 test("命令行忽略旧配置，提交必须显式提供凭据", (context) => {
   const installation = install(context);
   writeLegacyConfig(installation);
@@ -136,7 +166,7 @@ test("命令行忽略旧配置，提交必须显式提供凭据", (context) => {
   assert.equal(preview.status, 0, preview.stderr);
   assert.doesNotMatch(fs.readFileSync(output, "utf8"), /font-size:\s*99px/);
   const { account, author, theme, color } = JSON.parse(preview.stdout);
-  assert.deepEqual({ account, author, theme, color }, { account: "未配置公众号", author: "", theme: "default", color: "" });
+  assert.deepEqual({ account, author, theme, color }, { account: "未配置公众号", author: "", theme: "default", color: "sky" });
   assert.deepEqual(preview.calls, []);
 
   const missing = runCli(installation, "draft", { credentials: null });
@@ -198,6 +228,11 @@ test("AI 命令行可提交文章和贴图，支持内置 WebP 解码", (context
 
 test("命令行读取笔记库默认排版，显式参数优先", (context) => {
   const installation = install(context);
+  fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ theme: "modern", color: "" }));
+  const legacy = runCli(installation, "preview");
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(JSON.parse(legacy.stdout).color, "orange");
+
   fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ theme: "modern", color: "green" }));
   const configured = runCli(installation, "preview");
   assert.equal(configured.status, 0, configured.stderr);
@@ -247,7 +282,7 @@ test("缺少图片在调用微信之前报错", (context) => {
 test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版", async (context) => {
   const installation = install(context);
   writeLegacyConfig(installation);
-  fs.writeFileSync(installation.note, installation.markdown.replace("一段测试正文。", "## 正文标题\n\n一段测试正文。"));
+  fs.writeFileSync(installation.note, installation.markdown.replace("# 草稿联调", "## 正文小节\n\n# **一级标题**"));
   const dom = new JSDOM("<body></body>");
   const { document } = dom.window;
   dom.window.HTMLElement.prototype.addClass = function (name) { this.classList.add(name); };
@@ -285,8 +320,10 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
     addDropdown(configure) {
       const select = document.createElement("select");
       const api = {
+        selectEl: select,
         addOption(value, text) { const option = document.createElement("option"); Object.assign(option, { value, text }); select.append(option); return api; },
         setValue(value) { select.value = value; return api; },
+        setDisabled(disabled) { select.disabled = disabled; return api; },
         onChange(callback) { select.run = async (value) => { select.value = value; await callback(value); }; return api; },
       };
       this.controlEl.append(select);
@@ -297,6 +334,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
       const input = document.createElement("input");
       const api = {
         inputEl: input,
+        getValue() { return input.value; },
         setPlaceholder(value) { input.placeholder = value; return api; },
         setValue(value) { input.value = value; return api; },
         onChange(callback) { input.run = (value) => { input.value = value; callback(value); }; return api; },
@@ -359,6 +397,8 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
     if (name === "obsidian") return { FileSystemAdapter, ItemView, Plugin, PluginSettingTab, Setting, SettingGroup, Notice, MarkdownView: class {} };
     return previousLoad.call(this, name, ...args);
   };
+  const cachedPublisher = require(installation.cli);
+  require.cache[installation.cli].exports = { ...cachedPublisher, noteDraftTitle: () => "重载前的标题" };
   const plugin = new (require(path.join(installation.plugin, "main.js")).default)();
   plugin.manifest = { dir: `.obsidian/plugins/${id}` };
   let activeFile = null;
@@ -388,7 +428,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
       },
       async revealLeaf(leaf) { assert.equal(leaf, rightLeaf); revealCount++; },
     },
-    metadataCache: { getFirstLinkpathDest: () => null },
+    metadataCache: { getFirstLinkpathDest: () => null, getFileCache: () => ({ frontmatter: { title: "草稿联调" } }) },
   };
   dom.window.HTMLElement.prototype.empty = function () { this.replaceChildren(); };
   dom.window.HTMLElement.prototype.createDiv = function () { return this.appendChild(document.createElement("div")); };
@@ -399,16 +439,24 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   await plugin.command.callback();
   assert.match(document.body.textContent, /请先打开/);
   plugin.tab.display();
-  assert.match(plugin.tab.containerEl.textContent, /公众号账号.*默认主题.*默认配色.*远程发布/);
+  assert.match(plugin.tab.containerEl.textContent, /公众号账号.*默认标题来源.*默认主题.*默认配色.*远程发布/);
   assert.doesNotMatch(plugin.tab.containerEl.textContent, /公众号凭据文件|SSH 配置别名|旧公众号/);
   assert.equal(plugin.tab.containerEl.querySelector('[data-setting-name="默认主题"] select').value, "default");
-  activeFile = { extension: "md", path: path.relative(installation.workspace, installation.note) };
+  activeFile = { extension: "md", basename: path.basename(installation.note, ".md"),
+    path: path.relative(installation.workspace, installation.note) };
   fileOpened(activeFile);
   const view = rightLeaf.view;
   await plugin.ribbon.callback();
   assert.equal(revealCount, 2);
   assert.equal(rightLeaf.view, view);
   assert.equal(view.getViewType(), plugin.type);
+  assert.equal(document.querySelector('[data-setting-name="标题"] input').value, "草稿联调");
+  const initialTheme = document.querySelector('select[aria-label="主题"]');
+  const initialColor = document.querySelector('select[aria-label="配色"]');
+  assert.equal(initialTheme.selectedOptions[0].text, "基础");
+  assert.equal(initialColor.selectedOptions[0].text, "天空蓝");
+  assert.ok([...initialColor.options].every((option) => option.value !== ""));
+  assert.equal(document.querySelector('[data-setting-name="排版"] input'), null);
   const [preview, save] = document.querySelectorAll("button");
   assert.equal(save.textContent, "发布到公众号");
   assert.equal(save.disabled, true);
@@ -431,6 +479,22 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
     field("AppSecret").run(secret);
     await button("保存公众号设置").run();
   };
+  const titleField = document.querySelector('[data-setting-name="标题"] input');
+  const moveTitleSource = (name, label) => [...plugin.tab.containerEl
+    .querySelectorAll("[data-setting-name]")].find((row) => row.dataset.settingName === name)
+    .querySelectorAll("button")[label === "上移" ? 0 : 1];
+  assert.equal(moveTitleSource("笔记的 title 属性", "上移").disabled, true);
+  await moveTitleSource("正文第一个一级标题", "上移").run();
+  await moveTitleSource("正文第一个一级标题", "上移").run();
+  assert.deepEqual(plugin.saved.titleSources, ["heading", "property", "filename"]);
+  assert.equal(titleField.value, "一级标题");
+  titleField.run("手动填写");
+  await moveTitleSource("笔记的 title 属性", "上移").run();
+  assert.equal(titleField.value, "手动填写");
+  assert.deepEqual(plugin.saved.titleSources, ["property", "heading", "filename"]);
+  titleField.run("");
+  await preview.run();
+  assert.equal(titleField.value, "草稿联调");
   await addAccount("测试直连", "fixture-app", "fixture-secret");
   const directId = plugin.saved.defaultAccount;
   assert.equal(plugin.saved.accounts[0].remote.enabled, false);
@@ -452,15 +516,29 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   assert.equal(plugin.saved.accounts[0].remote.enabled, false);
   await button("设为默认").run();
   assert.equal(plugin.saved.defaultAccount, remoteId);
+  assert.equal(button("恢复默认排版").disabled, true);
   await field("默认主题", "select").run("modern");
+  assert.equal(plugin.saved.color, "sky");
   await field("默认配色", "select").run("green");
   assert.equal(plugin.saved.theme, "modern");
   assert.equal(plugin.saved.color, "green");
+  assert.equal(button("恢复默认排版").disabled, false);
 
   activeFile = { ...activeFile };
   fileOpened(activeFile);
   const accountPicker = document.querySelector('[data-setting-name="公众号"] select');
   assert.equal(accountPicker.value, remoteId);
+  const panelTheme = document.querySelector('select[aria-label="主题"]');
+  const panelColor = document.querySelector('select[aria-label="配色"]');
+  assert.equal(panelTheme.selectedOptions[0].text, "现代");
+  assert.equal(panelColor.selectedOptions[0].text, "绿色");
+  assert.deepEqual([...panelColor.options].map((option) => option.text),
+    [...field("默认配色", "select").options].map((option) => option.text));
+  await panelTheme.run("simple");
+  await panelColor.run("blue");
+  assert.deepEqual([plugin.saved.theme, plugin.saved.color], ["modern", "green"]);
+  await panelTheme.run("modern");
+  await panelColor.run("green");
   await accountPicker.run(directId);
   const [nativePreview, nativeSave] = document.querySelectorAll("button");
   await nativePreview.run();
@@ -469,4 +547,14 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   await nativeSave.run();
   assert.match(document.querySelector('[role="status"]').textContent, /fixture-draft/);
   assert.deepEqual(calls, ["/cgi-bin/token", "/cgi-bin/media/uploadimg", "/cgi-bin/material/add_material", "/cgi-bin/draft/add"]);
+
+  const savedAccounts = plugin.saved.accounts;
+  const savedTitleSources = plugin.saved.titleSources;
+  await button("恢复默认排版").run();
+  assert.deepEqual([plugin.saved.theme, plugin.saved.color], ["default", "sky"]);
+  assert.equal(field("默认主题", "select").selectedOptions[0].text, "基础");
+  assert.equal(field("默认配色", "select").selectedOptions[0].text, "天空蓝");
+  assert.equal(button("恢复默认排版").disabled, true);
+  assert.deepEqual(plugin.saved.accounts, savedAccounts);
+  assert.deepEqual(plugin.saved.titleSources, savedTitleSources);
 });

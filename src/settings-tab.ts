@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { App, Modal, Notice, PluginSettingTab, Setting, SettingGroup, type Plugin } from "obsidian";
-import { defaultRemote, type PublicationAccount, type RemoteSettings, type VaultSettings } from "./publication-settings";
+import { App, Modal, Notice, PluginSettingTab, Setting, SettingGroup, type ButtonComponent, type DropdownComponent, type Plugin } from "obsidian";
+import { defaultRemote, type DraftTitleSource, type PublicationAccount, type RemoteSettings, type VaultSettings } from "./publication-settings";
 
 type Publisher = typeof import("./publisher");
 
@@ -13,12 +13,27 @@ export interface SettingsHost extends Plugin {
     secret?: { id: string; value: string; previousId?: string }): Promise<void>;
 }
 
-const themeLabels: Record<string, string> = { default: "默认", grace: "优雅", simple: "简洁", modern: "现代" };
+const titleSourceLabels: Record<DraftTitleSource, string> = {
+  property: "笔记的 title 属性",
+  filename: "文件名",
+  heading: "正文第一个一级标题",
+};
+
+const themeLabels: Record<string, string> = { default: "基础", grace: "优雅", simple: "简洁", modern: "现代" };
 const colors: Record<string, string> = {
-  "": "跟随主题", blue: "蓝色", green: "绿色", vermilion: "朱红色", yellow: "黄色",
-  purple: "紫色", sky: "天蓝色", rose: "玫瑰色", olive: "橄榄绿", black: "黑色",
+  blue: "蓝色", green: "绿色", vermilion: "朱红色", yellow: "黄色",
+  purple: "紫色", sky: "天空蓝", rose: "玫瑰色", olive: "橄榄绿", black: "黑色",
   gray: "灰色", pink: "粉色", red: "红色", orange: "橙色",
 };
+
+export function addThemeOptions(select: DropdownComponent, themes: readonly string[]) {
+  for (const theme of themes) select.addOption(theme, themeLabels[theme] ?? theme);
+}
+
+export function addColorOptions(select: DropdownComponent, current: string) {
+  for (const [value, label] of Object.entries(colors)) select.addOption(value, label);
+  if (!Object.hasOwn(colors, current)) select.addOption(current, current);
+}
 
 export class WechatSettingTab extends PluginSettingTab {
   private accountId = "";
@@ -47,14 +62,17 @@ export class WechatSettingTab extends PluginSettingTab {
 
   display() {
     this.containerEl.empty();
-    this.renderAccount();
-    this.renderTypography();
-    this.renderRemote();
+    const page = this.containerEl.createDiv();
+    page.addClass("wechat-settings");
+    this.renderAccount(page);
+    this.renderTitleSources(page);
+    this.renderTypography(page);
+    this.renderRemote(page);
   }
 
-  private renderAccount() {
+  private renderAccount(page: HTMLElement) {
     const account = this.account;
-    const group = new SettingGroup(this.containerEl).setHeading("公众号账号");
+    const group = new SettingGroup(page).setHeading("公众号账号");
     group.addSetting((row) => row.setName("选择公众号").addDropdown((select) => {
       for (const { id, name } of this.plugin.settings.accounts) {
         select.addOption(id, id === this.plugin.settings.defaultAccount ? `${name}（默认）` : name);
@@ -172,33 +190,90 @@ export class WechatSettingTab extends PluginSettingTab {
     modal.open();
   }
 
-  private renderTypography() {
-    const group = new SettingGroup(this.containerEl).setHeading("排版");
+  private renderTitleSources(page: HTMLElement) {
+    const group = new SettingGroup(page).setHeading("默认标题来源");
+    let saving = false;
+    const render = (focusSource?: DraftTitleSource) => {
+      group.listEl.empty();
+      group.addSetting((row) => row.setDesc("依次使用第一个有值的来源。在发布面板手动填写的标题优先。"));
+      const { titleSources } = this.plugin.settings;
+      let focusButton: HTMLButtonElement | undefined;
+      titleSources.forEach((source, index) => group.addSetting((row) => {
+        row.setName(titleSourceLabels[source]);
+        for (const [label, target] of [["上移", index - 1], ["下移", index + 1]] as const) {
+          const canMove = target >= 0 && target < titleSources.length;
+          row.addButton((button) => {
+            button.setButtonText(label).setDisabled(!canMove).onClick(async () => {
+              if (!canMove || saving) return;
+              saving = true;
+              const next = [...titleSources];
+              [next[index], next[target]] = [next[target]!, next[index]!];
+              try {
+                await this.plugin.updateSettings((settings) => ({ ...settings, titleSources: next }));
+              } catch (error) {
+                new Notice(this.plugin.publisher().messageFor(error));
+              } finally {
+                saving = false;
+                render(source);
+              }
+            });
+            if (focusSource === source && canMove) focusButton ??= button.buttonEl;
+          });
+        }
+      }));
+      if (group.listEl.isConnected) focusButton?.focus({ preventScroll: true });
+    };
+    render();
+  }
+
+  private renderTypography(page: HTMLElement) {
+    const group = new SettingGroup(page).setHeading("排版");
     const publisher = this.plugin.publisher();
-    const { theme, color } = publisher.preferences(this.plugin.settings);
+    const defaults = publisher.defaultTypography;
+    const initial = publisher.preferences(this.plugin.settings);
+    let themeField: DropdownComponent;
+    let colorField: DropdownComponent;
+    let restore: ButtonComponent;
+    const isDefault = ({ theme, color }: typeof initial) => theme === defaults.theme && color === defaults.color;
+    const saveTypography = async (change: Pick<VaultSettings, "theme" | "color">) => {
+      themeField.setDisabled(true);
+      colorField.setDisabled(true);
+      restore.setDisabled(true);
+      try {
+        await this.plugin.updateSettings((settings) => ({ ...settings, ...publisher.preferences(settings), ...change }));
+      } catch (error) {
+        new Notice(publisher.messageFor(error));
+      } finally {
+        const current = publisher.preferences(this.plugin.settings);
+        themeField.setValue(current.theme).setDisabled(false);
+        colorField.setValue(current.color).setDisabled(false);
+        restore.setDisabled(isDefault(current));
+      }
+    };
+
     group.addSetting((row) => row.setName("默认主题").setDesc("打开发布面板时自动选用。").addDropdown((select) => {
-      for (const name of publisher.themes) select.addOption(name, themeLabels[name] ?? name);
-      select.setValue(publisher.themes.includes(theme) ? theme : "default")
-        .onChange(async (value) => { try { await this.plugin.updateSettings((settings) => ({ ...settings, theme: value })); }
-          catch { select.setValue(this.plugin.settings.theme ?? theme); new Notice("无法保存默认主题。"); } });
+      themeField = select;
+      addThemeOptions(select, publisher.themes);
+      select.setValue(initial.theme).onChange((theme) => saveTypography({ theme }));
     }));
     group.addSetting((row) => row.setName("默认配色").addDropdown((select) => {
-      for (const [value, label] of Object.entries(colors)) select.addOption(value, label);
-      if (!Object.hasOwn(colors, color)) select.addOption(color, color);
-      select.setValue(color)
-        .onChange(async (value) => { try { await this.plugin.updateSettings((settings) => ({ ...settings, color: value })); }
-          catch { select.setValue(this.plugin.settings.color ?? color); new Notice("无法保存默认配色。"); } });
+      colorField = select;
+      addColorOptions(select, initial.color);
+      select.setValue(initial.color).onChange((color) => saveTypography({ color }));
+    }));
+    group.addSetting((row) => row.addButton((button) => {
+      restore = button;
+      button.setButtonText("恢复默认排版").setDisabled(isDefault(initial)).onClick(() => saveTypography(defaults));
     }));
   }
 
-  private renderRemote() {
+  private renderRemote(page: HTMLElement) {
     const account = this.account;
-    const group = new SettingGroup(this.containerEl).setHeading("远程发布（SSH）");
+    const group = new SettingGroup(page).setHeading("远程发布（SSH）");
     const draft = this.remoteDraft;
-    const fields = group.listEl.createDiv();
+    const fields: Setting[] = [];
     const toggle = new Setting(group.listEl).setName("使用 SSH 远程发布")
       .setDesc(account ? `应用于${account.name}。通过已加入微信 IP 白名单的服务器提交草稿。` : "请先保存公众号设置。");
-    group.listEl.insertBefore(toggle.settingEl, fields);
     toggle.addToggle((control) => control.setValue(draft.enabled).setDisabled(!account).onChange((enabled) => {
       draft.enabled = enabled;
       renderFields();
@@ -210,10 +285,15 @@ export class WechatSettingTab extends PluginSettingTab {
       showChanges();
     };
     const renderFields = () => {
-      fields.empty();
-      fields.hidden = !draft.enabled || !account;
-      if (fields.hidden) return;
-      new Setting(fields).setDesc("点击后读取 ~/.ssh/config，回填下方四项。").addButton((button) => {
+      for (const field of fields.splice(0)) field.settingEl.remove();
+      if (!draft.enabled || !account) return;
+      const addField = () => {
+        const field = new Setting(group.listEl);
+        group.listEl.insertBefore(field.settingEl, save.settingEl);
+        fields.push(field);
+        return field;
+      };
+      addField().setDesc("点击后读取 ~/.ssh/config，回填下方四项。").addButton((button) => {
         button.setButtonText("从 SSH 配置读取").onClick(async () => {
           button.setDisabled(true);
           try {
@@ -238,7 +318,7 @@ export class WechatSettingTab extends PluginSettingTab {
         });
       });
       for (const [key, label] of [["host", "服务器地址"], ["user", "登录用户"], ["port", "SSH 端口"], ["identity", "SSH 私钥路径"]] as const) {
-        new Setting(fields).setName(label).addText((input) => input.setValue(draft[key]).onChange((value) => {
+        addField().setName(label).addText((input) => input.setValue(draft[key]).onChange((value) => {
           draft[key] = value.trim();
           showChanges();
         }));

@@ -1,10 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { lexer, Parser, TextRenderer, type Token } from "marked";
+import type { DraftTitleSource } from "../publication-settings";
 
 import {
   cleanSummaryText,
   extractSummaryFromBody,
-  extractTitleFromMarkdown,
   parseFrontmatter,
   preprocessMermaidInMarkdown,
   renderMarkdownDocument,
@@ -32,6 +33,35 @@ interface ParsedResult {
   contentImages: ImageInfo[];
 }
 
+function headingTitle(token: Token | undefined): string {
+  if (token?.type !== "heading" || token.depth !== 1 || !token.tokens) return "";
+  return stripWrappingQuotes(new Parser().parseInline(token.tokens, new TextRenderer()));
+}
+
+function firstHeadingTitle(tokens: Token[]): string {
+  return headingTitle(tokens.find((token) => token.type === "heading" && token.depth === 1));
+}
+
+function resolveDraftTitle(
+  noteName: string, property: string | undefined, order: readonly DraftTitleSource[],
+  readHeadingTitle: () => string, override = "",
+): string {
+  const explicit = stripWrappingQuotes(override);
+  if (explicit) return explicit;
+  for (const source of order) {
+    const title = source === "filename" ? noteName
+      : source === "property" ? stripWrappingQuotes(property ?? "")
+      : readHeadingTitle();
+    if (title) return title;
+  }
+  return noteName;
+}
+
+export function noteDraftTitle(file: string, order: readonly DraftTitleSource[]): string {
+  const { frontmatter, body } = parseFrontmatter(fs.readFileSync(file, "utf8"));
+  return resolveDraftTitle(path.parse(file).name, frontmatter.title, order, () => firstHeadingTitle(lexer(body)));
+}
+
 export async function convertMarkdown(
   markdownPath: string,
   options: {
@@ -39,6 +69,7 @@ export async function convertMarkdown(
     tempDir: string;
     resolveLocalImage: (reference: string) => string | undefined;
     title?: string;
+    titleSources: readonly DraftTitleSource[];
     theme?: string;
     color?: string;
     citeStatus?: boolean;
@@ -49,12 +80,11 @@ export async function convertMarkdown(
 
   const { frontmatter, body } = parseFrontmatter(options.markdown);
 
-  let title = stripWrappingQuotes(options?.title ?? "")
-    || stripWrappingQuotes(frontmatter.title ?? "")
-    || extractTitleFromMarkdown(body);
-  if (!title) {
-    title = path.basename(markdownPath, path.extname(markdownPath));
-  }
+  const tokens = lexer(body);
+  const noteName = path.parse(markdownPath).name;
+  const title = resolveDraftTitle(noteName, frontmatter.title, options.titleSources,
+    () => firstHeadingTitle(tokens), options.title);
+  const repeatsTitle = headingTitle(tokens.find((token) => token.type !== "space")) === title;
 
   const author = stripWrappingQuotes(frontmatter.author ?? "");
   const frontmatterSummary = stripWrappingQuotes(frontmatter.description ?? "")
@@ -84,7 +114,7 @@ export async function convertMarkdown(
     mermaidProcessedBody,
     "WECHATIMGPH_",
   );
-  const rewrittenMarkdown = `${serializeFrontmatter(frontmatter)}${rewrittenBody}`;
+  const rewrittenMarkdown = `${serializeFrontmatter({ ...frontmatter, title })}${rewrittenBody}`;
 
   const tempDir = options.tempDir;
   const htmlPath = path.join(tempDir, "temp-article.html");
@@ -92,7 +122,7 @@ export async function convertMarkdown(
   const { html } = await renderMarkdownDocument(rewrittenMarkdown, {
     citeStatus,
     defaultTitle: title,
-    keepTitle: false,
+    keepTitle: !repeatsTitle,
     primaryColor: options.color === ""
       ? resolveMarkdownStyle({ theme: options.theme }).primaryColor
       : resolveColorToken(options.color),
