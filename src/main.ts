@@ -14,6 +14,7 @@ class DraftPanel {
   private prepared?: Prepared;
   private busy = false;
   private closed = false;
+  private previewAbort?: AbortController;
   refreshDefaultTitle?: () => void;
 
   constructor(
@@ -37,11 +38,35 @@ class DraftPanel {
     let previewButton: HTMLButtonElement;
     let saveButton: HTMLButtonElement;
     const frame = document.createElement("iframe");
-    frame.setAttribute("sandbox", "");
+    // 允许面板填充图片节点，预览仍禁用脚本且只能加载本地数据图片。
+    frame.setAttribute("sandbox", "allow-same-origin");
     frame.setAttribute("title", "公众号排版预览");
     frame.addClass("wechat-draft-preview");
     frame.style.setProperty("--wechat-article-preview-width", `${this.publisher.articlePreviewWidth}px`);
     frame.hidden = true;
+    const pendingImages = new Map<string, string>();
+    let documentBeforePreview: Document | null = null;
+    const applyPreviewImages = () => {
+      if (this.closed || frame.hidden) return;
+      const doc = frame.contentDocument;
+      if (!doc || doc === documentBeforePreview) return;
+      for (const [placeholder, source] of pendingImages) {
+        const images = doc.querySelectorAll<HTMLImageElement>(`img[data-wechat-preview-image="${placeholder}"]`);
+        if (!images.length) continue;
+        for (const image of images) {
+          image.src = source;
+          image.style.minHeight = "";
+          image.style.background = "";
+          if (type === "newspic") {
+            image.style.width = "";
+            image.style.maxWidth = "100%";
+          }
+          image.removeAttribute("data-wechat-preview-image");
+        }
+        pendingImages.delete(placeholder);
+      }
+    };
+    frame.addEventListener("load", applyPreviewImages);
     const status = document.createElement("p");
     status.setAttribute("role", "status");
     status.addClass("wechat-draft-status");
@@ -53,6 +78,7 @@ class DraftPanel {
       if (this.busy) return;
       this.prepared?.dispose();
       this.prepared = undefined;
+      pendingImages.clear();
       frame.hidden = true;
       frame.removeAttribute("srcdoc");
       status.textContent = "请更新预览。";
@@ -104,6 +130,8 @@ class DraftPanel {
           if (this.busy) return;
           invalidate();
           setBusy(true);
+          const controller = new AbortController();
+          this.previewAbort = controller;
           status.textContent = "正在生成预览…";
           try {
             const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
@@ -111,11 +139,27 @@ class DraftPanel {
               .map((leaf) => leaf.view)
               .find((candidate): candidate is MarkdownView => candidate instanceof MarkdownView && candidate.file === this.source);
             await view?.save();
+            if (this.closed) return;
             const profile = this.getSettings().accounts.find(({ id }) => id === account) ?? null;
             this.prepared = await this.publisher.prepareDraft({
               file: filePath(), workspace: this.root, title, cover, theme, color, type,
               settings: this.getSettings,
               profile,
+              progressivePreview: {
+                signal: controller.signal,
+                onDocument: (html) => {
+                  if (this.closed) return;
+                  documentBeforePreview = frame.contentDocument;
+                  frame.classList.toggle("wechat-draft-preview-phone", type === "news");
+                  frame.srcdoc = html;
+                  frame.hidden = false;
+                },
+                onImage: (placeholder, source) => {
+                  if (this.closed) return;
+                  pendingImages.set(placeholder, source);
+                  applyPreviewImages();
+                },
+              },
               readCredentials: () => {
                 if (!profile) throw new Error("请先在设置中添加公众号。");
                 const appSecret = this.readAppSecret(profile.secretId);
@@ -131,17 +175,15 @@ class DraftPanel {
               this.prepared.dispose();
               return;
             }
-            frame.classList.toggle("wechat-draft-preview-phone", type === "news");
-            frame.srcdoc = this.prepared.previewHtml("phone");
-            frame.hidden = false;
             const { title: renderedTitle, account: renderedAccount, imageCount, cover: renderedCover } = this.prepared.summary;
             titleInput.setValue(renderedTitle);
             status.textContent = `《${renderedTitle}》 · ${renderedAccount} · ${imageCount} 张图片 · ${renderedCover}`;
           } catch (error) {
             this.prepared?.dispose();
             this.prepared = undefined;
-            status.textContent = this.publisher.messageFor(error);
+            if (!this.closed) status.textContent = this.publisher.messageFor(error);
           } finally {
+            this.previewAbort = undefined;
             setBusy(false);
           }
         });
@@ -184,6 +226,7 @@ class DraftPanel {
 
   dispose() {
     this.closed = true;
+    this.previewAbort?.abort();
     if (!this.busy) this.prepared?.dispose();
   }
 }

@@ -73,6 +73,11 @@ export async function convertMarkdown(
     theme?: string;
     color?: string;
     citeStatus?: boolean;
+    preview?: {
+      signal: AbortSignal;
+      onRendered: (html: string, placeholders: string[]) => void;
+      onImage: (image: ImageInfo) => Promise<void>;
+    };
   },
 ): Promise<ParsedResult> {
   const baseDir = path.dirname(markdownPath);
@@ -130,19 +135,34 @@ export async function convertMarkdown(
   });
   fs.writeFileSync(htmlPath, html, "utf-8");
 
-  const contentImages = [];
+  const preview = options.preview;
+  preview?.signal.throwIfAborted();
+  preview?.onRendered(html, images.map(({ placeholder }) => placeholder));
+
+  const contentImages: ImageInfo[] = [];
+  let failed: { error: unknown } | undefined;
   for (const image of images) {
+    preview?.signal.throwIfAborted();
     const reference = image.originalPath.trim().replace(/^<([^>]+)>(?:\s+.*)?$/, "$1");
-    const localPath = /^https?:\/\//i.test(reference)
-      ? (await resolveContentImages([{ ...image, originalPath: reference }], baseDir, tempDir))[0]?.localPath
-      : options.resolveLocalImage(reference) ?? (
-          await resolveContentImages([{ ...image, originalPath: reference }], tempDir, tempDir)
-        )[0]?.localPath;
-    if (!localPath || !fs.existsSync(localPath) || !fs.statSync(localPath).isFile()) {
-      throw new Error(`找不到正文图片：${image.originalPath}`);
+    try {
+      const localPath = /^https?:\/\//i.test(reference)
+        ? (await resolveContentImages([{ ...image, originalPath: reference }], baseDir, tempDir))[0]?.localPath
+        : options.resolveLocalImage(reference) ?? (
+            await resolveContentImages([{ ...image, originalPath: reference }], tempDir, tempDir)
+          )[0]?.localPath;
+      if (!localPath || !fs.existsSync(localPath) || !fs.statSync(localPath).isFile()) {
+        throw new Error(`找不到正文图片：${image.originalPath}`);
+      }
+      preview?.signal.throwIfAborted();
+      const resolved = { ...image, localPath };
+      contentImages.push(resolved);
+      if (preview) await preview.onImage(resolved);
+    } catch (error) {
+      if (!preview || preview.signal.aborted) throw error;
+      failed ??= { error };
     }
-    contentImages.push({ ...image, localPath });
   }
+  if (failed) throw failed.error;
 
   return {
     title,
