@@ -16,6 +16,33 @@ export const defaultSettings: PublicationSettings = {
   account: "", credentialsFile: "", remoteAlias: "", remoteHost: "", remoteUser: "", remotePort: "", remoteIdentity: "",
 };
 
+export interface RemoteSettings {
+  enabled: boolean;
+  host: string;
+  user: string;
+  port: string;
+  identity: string;
+}
+
+export interface PublicationAccount {
+  id: string;
+  name: string;
+  appId: string;
+  secretId: string;
+  remote: RemoteSettings;
+}
+
+export interface VaultSettings {
+  accounts?: PublicationAccount[];
+  defaultAccount: string;
+  theme?: string;
+  color?: string;
+  legacy?: PublicationSettings;
+}
+
+export const defaultRemote: RemoteSettings = { enabled: false, host: "", user: "", port: "22", identity: "" };
+export const secretName = (id: string) => `publish-to-wechat-${id}`;
+
 export function sanitizePublicationSettings(data: Partial<PublicationSettings> | null): PublicationSettings {
   const settings = { ...defaultSettings };
   for (const key of Object.keys(settings) as (keyof PublicationSettings)[]) {
@@ -25,10 +52,45 @@ export function sanitizePublicationSettings(data: Partial<PublicationSettings> |
   return settings;
 }
 
-export function readPublicationSettings(workspace: string): PublicationSettings | undefined {
+export function sanitizeVaultSettings(data: unknown): VaultSettings {
+  const record = data && typeof data === "object" ? data as Record<string, unknown> : {};
+  const accounts = Array.isArray(record.accounts) ? record.accounts.flatMap((entry): PublicationAccount[] => {
+    if (!entry || typeof entry.id !== "string" || !/^[a-z0-9-]+$/.test(entry.id) ||
+        typeof entry.name !== "string" || !entry.name || typeof entry.appId !== "string" || !entry.appId) return [];
+    const remote = { ...defaultRemote };
+    for (const key of ["host", "user", "port", "identity"] as const) {
+      if (typeof entry.remote?.[key] === "string") remote[key] = entry.remote[key];
+    }
+    remote.enabled = entry.remote?.enabled === true;
+    const secretId = typeof entry.secretId === "string" && /^[a-z0-9-]+$/.test(entry.secretId) ? entry.secretId : entry.id;
+    return [{ id: entry.id, name: entry.name, appId: entry.appId, secretId, remote }];
+  }) : undefined;
+  const legacy = record.legacy && typeof record.legacy === "object" ? record.legacy
+    : Object.keys(defaultSettings).some((key) => Object.hasOwn(record, key)) ? record : undefined;
+  return {
+    accounts,
+    defaultAccount: accounts?.find((account) => account.id === record.defaultAccount)?.id ?? accounts?.[0]?.id ?? "",
+    theme: typeof record.theme === "string" ? record.theme : undefined,
+    color: typeof record.color === "string" ? record.color : undefined,
+    legacy: legacy ? sanitizePublicationSettings(legacy as Partial<PublicationSettings>) : undefined,
+  };
+}
+
+export function readVaultSettings(workspace: string): VaultSettings | undefined {
   const filename = path.join(workspace, ".obsidian", "plugins", "publish-to-wechat", "data.json");
   if (!fs.existsSync(filename)) return;
-  return sanitizePublicationSettings(JSON.parse(fs.readFileSync(filename, "utf8")));
+  return sanitizeVaultSettings(JSON.parse(fs.readFileSync(filename, "utf8")));
+}
+
+export function setAccountRemote(account: ResolvedAccount, remote: RemoteSettings): ResolvedAccount {
+  return {
+    ...account,
+    default_publish_method: remote.enabled ? "remote-api" : "api",
+    remote_publish_host: remote.host,
+    remote_publish_user: remote.user || undefined,
+    remote_publish_port: Number(remote.port),
+    remote_publish_identity_file: remote.identity || undefined,
+  };
 }
 
 export function credentialsFromFile(workspace: string, configuredFile = "", allowDefault = true) {

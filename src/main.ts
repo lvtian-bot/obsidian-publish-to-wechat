@@ -1,7 +1,8 @@
 import path from "node:path";
 import { createRequire } from "node:module";
-import { App, FileSystemAdapter, ItemView, MarkdownView, Notice, Plugin, PluginSettingTab, Setting, TFile, WorkspaceLeaf } from "obsidian";
-import { defaultSettings, sanitizePublicationSettings, type PublicationSettings } from "./publication-settings";
+import { App, FileSystemAdapter, ItemView, MarkdownView, Notice, Plugin, Setting, TFile, WorkspaceLeaf } from "obsidian";
+import { sanitizeVaultSettings, secretName, type VaultSettings } from "./publication-settings";
+import { WechatSettingTab } from "./settings-tab";
 
 type Publisher = typeof import("./publisher");
 type Prepared = Awaited<ReturnType<Publisher["prepareDraft"]>>;
@@ -14,16 +15,24 @@ class DraftPanel {
   private busy = false;
   private closed = false;
 
-  constructor(private readonly app: App, readonly source: TFile, private readonly root: string, private readonly publisher: Publisher, private readonly getSettings: () => PublicationSettings) {}
+  constructor(
+    private readonly app: App, readonly source: TFile, private readonly root: string,
+    private readonly publisher: Publisher, private readonly getSettings: () => VaultSettings,
+    private readonly readAppSecret: (id: string) => string | null,
+  ) {}
 
   render(contentEl: HTMLElement) {
     const heading = document.createElement("h3");
     heading.textContent = this.source.basename || this.source.path;
     contentEl.append(heading);
-    const prefs = this.publisher.preferences(this.root);
+    const settings = this.getSettings();
+    const prefs = this.publisher.preferences(this.root, settings);
     let type: "news" | "newspic" = "news";
-    const configuredAccount = prefs.accounts.find((entry) => entry.alias === this.getSettings().account);
-    let account = configuredAccount?.alias ?? prefs.accounts.find((entry) => entry.preferred)?.alias ?? (prefs.accounts.length === 1 ? prefs.accounts[0]!.alias : "");
+    const usePluginAccounts = settings.accounts !== undefined || (!settings.legacy && !prefs.hasLegacyAccount);
+    const accounts = usePluginAccounts ? settings.accounts?.map(({ id, name }) => ({ alias: id, name })) ?? [] : prefs.accounts;
+    const configuredAccount = prefs.accounts.find((entry) => entry.alias === settings.legacy?.account);
+    let account = settings.accounts ? settings.defaultAccount
+      : configuredAccount?.alias ?? prefs.accounts.find((entry) => entry.preferred)?.alias ?? (prefs.accounts.length === 1 ? prefs.accounts[0]!.alias : "");
     let theme = prefs.theme;
     let color = prefs.color;
     let title = "";
@@ -57,9 +66,9 @@ class DraftPanel {
     new Setting(controls).setName("稿件类型").addDropdown((select) => select
       .addOption("news", "文章").addOption("newspic", "贴图").setValue(type)
       .onChange((value) => { type = value as typeof type; invalidate(); }));
-    new Setting(controls).setName("公众号").addDropdown((select) => {
-      select.addOption("", prefs.accounts.length ? "请选择账号" : "默认账号");
-      for (const entry of prefs.accounts) select.addOption(entry.alias, entry.name);
+    if (accounts.length > 1) new Setting(controls).setName("公众号").addDropdown((select) => {
+      if (!account) select.addOption("", "请选择账号");
+      for (const entry of accounts) select.addOption(entry.alias, entry.name);
       select.setValue(account).onChange((value) => { account = value; invalidate(); });
     });
     new Setting(controls).setName("标题").addText((input) => input.setPlaceholder("从笔记读取")
@@ -92,9 +101,13 @@ class DraftPanel {
               .map((leaf) => leaf.view)
               .find((candidate): candidate is MarkdownView => candidate instanceof MarkdownView && candidate.file === this.source);
             await view?.save();
+            const profiles = this.getSettings().accounts;
+            const profile = usePluginAccounts ? profiles?.find(({ id }) => id === account) ?? null : undefined;
             this.prepared = await this.publisher.prepareDraft({
               file: path.join(this.root, this.source.path), workspace: this.root, account, title, cover, theme, color, type,
               settings: this.getSettings,
+              profile,
+              readAppSecret: profile ? () => this.readAppSecret(profile.secretId) : undefined,
               resolveImage: (reference) => {
                 const link = this.app.metadataCache.getFirstLinkpathDest(reference, this.source.path);
                 return link ? path.join(this.root, link.path) : undefined;
@@ -171,8 +184,12 @@ class DraftView extends ItemView {
     this.contentEl.empty();
   }
 
-  showSource(file: TFile | null) {
-    if (file && this.panel?.source === file) return;
+  refreshAccounts() {
+    this.showSource(this.panel?.source ?? this.app.workspace.getActiveFile(), true);
+  }
+
+  showSource(file: TFile | null, refresh = false) {
+    if (!refresh && file && this.panel?.source === file) return;
     // 聚焦侧栏或设置时，保留当前预览。
     if (!file && this.panel) return;
     this.panel?.dispose();
@@ -185,7 +202,8 @@ class DraftView extends ItemView {
       return;
     }
     try {
-      const panel = new DraftPanel(this.app, file, this.plugin.root, this.plugin.publisher(), () => this.plugin.settings);
+      const panel = new DraftPanel(this.app, file, this.plugin.root, this.plugin.publisher(),
+        () => this.plugin.settings, (id) => this.plugin.readAppSecret(id));
       panel.render(this.contentEl);
       this.panel = panel;
     } catch (error) {
@@ -197,101 +215,41 @@ class DraftView extends ItemView {
   }
 }
 
-class WechatSettingTab extends PluginSettingTab {
-  constructor(app: App, private readonly plugin: WechatDraftsPlugin) {
-    super(app, plugin);
-  }
-
-  display() {
-    const { containerEl } = this;
-    containerEl.empty();
-    new Setting(containerEl).setName("公众号账号").setHeading();
-    new Setting(containerEl).setName("发布入口").setDesc(`点击左侧工具栏图标，或在命令面板运行「${publishLabel}」，在右侧打开发布面板。`);
-    let publisher: Publisher;
-    let prefs: ReturnType<Publisher["preferences"]>;
-    try {
-      publisher = this.plugin.publisher();
-      prefs = publisher.preferences(this.plugin.root);
-    } catch (error) {
-      new Setting(containerEl).setName("配置读取失败").setDesc(error instanceof Error ? error.message : "请检查公众号配置。");
-      return;
-    }
-
-    const settings = { ...this.plugin.settings };
-    if (!prefs.accounts.some((entry) => entry.alias === settings.account)) {
-      settings.account = prefs.accounts.find((entry) => entry.preferred)?.alias ?? (prefs.accounts.length === 1 ? prefs.accounts[0]!.alias : "");
-      if (settings.account !== this.plugin.settings.account) Object.assign(settings, defaultSettings, { account: settings.account });
-    }
-    new Setting(containerEl).setName("公众号").setDesc("账号列表沿用笔记库里的宝玉配置。").addDropdown((select) => {
-      select.addOption("", prefs.accounts.length ? "请选择公众号" : "默认账号");
-      for (const entry of prefs.accounts) select.addOption(entry.alias, entry.name);
-      select.setValue(settings.account).onChange((value) => {
-        if (value === settings.account) return;
-        Object.assign(settings, value === this.plugin.settings.account ? this.plugin.settings : { ...defaultSettings, account: value });
-        renderDetails();
-      });
-    });
-    const configuration = containerEl.createDiv();
-    const renderDetails = () => {
-      configuration.empty();
-      const ssh = publisher.remoteDefaults(this.plugin.root, settings.account);
-      const knownFile = prefs.accounts.length <= 1 && publisher.hasCredentialsFile(this.plugin.root);
-      const text = (key: keyof PublicationSettings, label: string, placeholder: string, description?: string) => {
-        const row = new Setting(configuration).setName(label);
-        if (description) row.setDesc(description);
-        row.addText((input) => input.setPlaceholder(placeholder).setValue(settings[key]).onChange((value) => { settings[key] = value.trim(); }));
-      };
-      text("credentialsFile", "公众号凭据文件", knownFile ? "docs/env.md（已识别）" : "输入本地文件路径",
-        knownFile ? "留空会沿用现有凭据，必要时读取 docs/env.md 中的 AppID 和 AppSecret。" : "填写已有凭据文件的路径，可相对于笔记库。留空会沿用环境变量或宝玉配置。");
-      new Setting(configuration).setName("远程发布（SSH）").setHeading();
-      text("remoteAlias", "SSH 配置别名", "输入 SSH 配置中的 Host 名称",
-        "填写别名后，主机、用户、端口和密钥由系统 SSH 配置决定。");
-      text("remoteHost", "SSH 主机", ssh.host,
-        "使用微信 IP 白名单中的服务器转发请求。留空时沿用已有宝玉配置。");
-      text("remoteUser", "SSH 用户", ssh.user);
-      text("remotePort", "SSH 端口", ssh.port);
-      text("remoteIdentity", "SSH 私钥路径", ssh.identity,
-        "仅填写本机文件路径。留空时沿用已有配置或系统 SSH 的默认身份。");
-    };
-    renderDetails();
-    new Setting(containerEl).addButton((control) => control.setButtonText("保存设置").setCta().onClick(async () => {
-      if (!settings.account && prefs.accounts.length) {
-        new Notice("请先选择公众号。");
-        return;
-      }
-      if (settings.remoteAlias && !/^[a-z0-9_][a-z0-9_.-]*$/i.test(settings.remoteAlias)) {
-        new Notice("SSH 配置别名格式不正确。");
-        return;
-      }
-      if (!settings.remoteAlias && !settings.remoteHost && !publisher.remoteDefaults(this.plugin.root, settings.account).host) {
-        new Notice("请填写远程 SSH 主机或配置别名。");
-        return;
-      }
-      if (!settings.remoteAlias && settings.remotePort && (!/^\d+$/.test(settings.remotePort) || Number(settings.remotePort) < 1 || Number(settings.remotePort) > 65535)) {
-        new Notice("SSH 端口须在 1 到 65535 之间。");
-        return;
-      }
-      if (settings.credentialsFile && !publisher.hasCredentialsFile(this.plugin.root, settings.credentialsFile)) {
-        new Notice("无法从凭据文件读取完整的 AppID 和 AppSecret。");
-        return;
-      }
-      control.setDisabled(true);
-      try {
-        await this.plugin.saveData(settings);
-        this.plugin.settings = { ...settings };
-        new Notice("公众号设置已保存。");
-      } catch {
-        new Notice("无法保存公众号设置。");
-      } finally {
-        control.setDisabled(false);
-      }
-    }));
-  }
-}
-
 export default class WechatDraftsPlugin extends Plugin {
   root = "";
-  settings: PublicationSettings = { ...defaultSettings };
+  settings: VaultSettings = { defaultAccount: "" };
+  private writes = Promise.resolve();
+
+  readAppSecret(id: string) {
+    return this.app.secretStorage.getSecret(secretName(id));
+  }
+
+  updateSettings(update: (settings: VaultSettings) => VaultSettings, secret?: { id: string; value: string; previousId?: string }) {
+    const save = this.writes.then(async () => {
+      const previous = this.settings;
+      const next = update(previous);
+      if (secret?.value) this.app.secretStorage.setSecret(secretName(secret.id), secret.value);
+      try {
+        await this.saveData(next);
+      } catch (error) {
+        if (secret?.value) this.app.secretStorage.setSecret(secretName(secret.id), "");
+        throw error;
+      }
+      this.settings = next;
+      const retiredId = secret?.value ? secret.previousId : secret?.id;
+      if (retiredId) {
+        try { this.app.secretStorage.setSecret(secretName(retiredId), ""); }
+        catch { new Notice("旧 AppSecret 未能从本机密钥存储中清除。"); }
+      }
+      if (previous.accounts !== next.accounts || previous.defaultAccount !== next.defaultAccount) {
+        for (const { view } of this.app.workspace.getLeavesOfType(viewType)) {
+          if (view instanceof DraftView) view.refreshAccounts();
+        }
+      }
+    });
+    this.writes = save.catch(() => {});
+    return save;
+  }
 
   publisher(): Publisher {
     const pluginRequire = createRequire(path.join(this.root, this.manifest.dir!, "main.js"));
@@ -302,7 +260,7 @@ export default class WechatDraftsPlugin extends Plugin {
     const adapter = this.app.vault.adapter;
     if (!(adapter instanceof FileSystemAdapter) || !this.manifest.dir) return;
     this.root = adapter.getBasePath();
-    this.settings = sanitizePublicationSettings(await this.loadData());
+    this.settings = sanitizeVaultSettings(await this.loadData());
     this.addSettingTab(new WechatSettingTab(this.app, this));
     this.registerView(viewType, (leaf) => new DraftView(leaf, this));
     const open = async () => {

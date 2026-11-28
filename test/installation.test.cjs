@@ -142,6 +142,36 @@ test("AI 命令行可提交文章和贴图，支持内置 WebP 解码", (context
   }
 });
 
+test("命令行读取笔记库默认排版，显式参数优先", (context) => {
+  const installation = install(context);
+  fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ theme: "modern", color: "green" }));
+  const configured = runCli(installation, "preview");
+  assert.equal(configured.status, 0, configured.stderr);
+  assert.deepEqual([JSON.parse(configured.stdout).theme, JSON.parse(configured.stdout).color], ["modern", "green"]);
+  const overrides = runCli(installation, "preview", { extra: ["--theme", "simple", "--color", "blue"] });
+  assert.equal(overrides.status, 0, overrides.stderr);
+  assert.deepEqual([JSON.parse(overrides.stdout).theme, JSON.parse(overrides.stdout).color], ["simple", "blue"]);
+  const direct = runCli(installation, "draft");
+  assert.equal(direct.status, 0, direct.stderr);
+  assert.equal(JSON.parse(direct.stdout).method, "api");
+});
+
+test("按 Host 读取 SSH 配置和 Include，不执行条件命令", async (context) => {
+  const installation = install(context);
+  const directory = path.join(installation.temp, ".ssh");
+  fs.mkdirSync(path.join(directory, "config.d"), { recursive: true });
+  fs.writeFileSync(path.join(directory, "config"), "Include config.d/*.conf\nHost * !deploy\n  Port 22\n");
+  fs.writeFileSync(path.join(directory, "config.d", "a.conf"),
+    'Host deploy\n  HostName publish.example.com\n  User publisher\n  Port 2222\n  IdentityFile "~/.ssh/publish key"\nHost staging\n  HostName stage.example.com\n  User tester\n');
+  const { readSshConnections } = require(installation.cli);
+  assert.deepEqual(await readSshConnections(directory), [
+    { enabled: true, host: "publish.example.com", user: "publisher", port: "2222", identity: "~/.ssh/publish key" },
+    { enabled: true, host: "stage.example.com", user: "tester", port: "22", identity: "" },
+  ]);
+  fs.appendFileSync(path.join(directory, "config"), 'Match exec "unexpected-command"\n  Port 2200\n');
+  await assert.rejects(readSshConnections(directory), /条件匹配/);
+});
+
 test("正文图片上传失败时终止，跳过草稿接口", (context) => {
   const installation = install(context);
   const result = runCli(installation, "draft", { mode: "fail" });
@@ -160,8 +190,9 @@ test("缺少图片在调用微信之前报错", (context) => {
   assert.deepEqual(result.calls, []);
 });
 
-test("Obsidian 打开右侧面板，显示远程设置并阻止未配置时直连", async (context) => {
+test("Obsidian 打开右侧面板，分别保存账号、远程连接和默认排版", async (context) => {
   const installation = install(context);
+  fs.writeFileSync(installation.note, installation.markdown.replace("一段测试正文。", "## 正文标题\n\n一段测试正文。"));
   const dom = new JSDOM("<body></body>");
   const { document } = dom.window;
   dom.window.HTMLElement.prototype.addClass = function (name) { this.classList.add(name); };
@@ -184,29 +215,47 @@ test("Obsidian 打开右侧面板，显示远程设置并阻止未配置时直�
     dom.window.close();
   });
   class Setting {
-    constructor(root) { this.root = root; this.controlEl = root; }
-    setName(name) { this.root.append(name); return this; }
-    setDesc() { return this; }
+    constructor(root) {
+      this.settingEl = root.appendChild(document.createElement("div"));
+      this.name = this.settingEl.appendChild(document.createElement("span"));
+      this.description = this.settingEl.appendChild(document.createElement("span"));
+      this.controlEl = this.settingEl.appendChild(document.createElement("div"));
+    }
+    setName(name) { this.settingEl.dataset.settingName = name; this.name.textContent = name; return this; }
+    setDesc(description) { this.description.textContent = description; return this; }
     setHeading() { return this; }
     addDropdown(configure) {
       const select = document.createElement("select");
       const api = {
         addOption(value, text) { const option = document.createElement("option"); Object.assign(option, { value, text }); select.append(option); return api; },
         setValue(value) { select.value = value; return api; },
-        onChange() { return api; },
+        onChange(callback) { select.run = async (value) => { select.value = value; await callback(value); }; return api; },
       };
-      this.root.append(select);
+      this.controlEl.append(select);
       configure(api);
       return this;
     }
     addText(configure) {
       const input = document.createElement("input");
       const api = {
+        inputEl: input,
         setPlaceholder(value) { input.placeholder = value; return api; },
         setValue(value) { input.value = value; return api; },
-        onChange() { return api; },
+        onChange(callback) { input.run = (value) => { input.value = value; callback(value); }; return api; },
       };
-      this.root.append(input);
+      this.controlEl.append(input);
+      configure(api);
+      return this;
+    }
+    addToggle(configure) {
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      const api = {
+        setValue(value) { input.checked = value; return api; },
+        setDisabled(disabled) { input.disabled = disabled; return api; },
+        onChange(callback) { input.run = (value) => { input.checked = value; callback(value); }; return api; },
+      };
+      this.controlEl.append(input);
       configure(api);
       return this;
     }
@@ -216,12 +265,21 @@ test("Obsidian 打开右侧面板，显示远程设置并阻止未配置时直�
         buttonEl: element,
         setButtonText(text) { element.textContent = text; return api; },
         setCta() { return api; },
+        setDisabled(disabled) { element.disabled = disabled; return api; },
         onClick(callback) { element.run = callback; return api; },
       };
-      this.root.append(element);
+      this.controlEl.append(element);
       configure(api);
       return this;
     }
+  }
+  class SettingGroup {
+    constructor(root) {
+      this.heading = root.appendChild(document.createElement("h2"));
+      this.listEl = root.appendChild(document.createElement("div"));
+    }
+    setHeading(text) { this.heading.textContent = text; return this; }
+    addSetting(configure) { configure(new Setting(this.listEl)); return this; }
   }
   class FileSystemAdapter { getBasePath() { return installation.workspace; } }
   class ItemView {
@@ -233,13 +291,14 @@ test("Obsidian 打开右侧面板，显示远程设置并阻止未配置时直�
   class PluginSettingTab { constructor(app) { this.app = app; this.containerEl = document.createElement("div"); } }
   class Plugin {
     async loadData() { return null; }
+    async saveData(data) { this.saved = JSON.parse(JSON.stringify(data)); }
     addCommand(command) { this.command = command; }
     addSettingTab(tab) { this.tab = tab; }
     addRibbonIcon(icon, label, callback) { this.ribbon = { icon, label, callback }; return document.createElement("button"); }
     registerView(type, factory) { this.viewFactory = factory; this.type = type; }
   }
   Module._load = function (name, ...args) {
-    if (name === "obsidian") return { FileSystemAdapter, ItemView, Plugin, PluginSettingTab, Setting, Notice, MarkdownView: class {} };
+    if (name === "obsidian") return { FileSystemAdapter, ItemView, Plugin, PluginSettingTab, Setting, SettingGroup, Notice, MarkdownView: class {} };
     return previousLoad.call(this, name, ...args);
   };
   const plugin = new (require(path.join(installation.plugin, "main.js")).default)();
@@ -248,7 +307,9 @@ test("Obsidian 打开右侧面板，显示远程设置并阻止未配置时直�
   let fileOpened;
   let revealCount = 0;
   let rightLeaf;
+  const secrets = new Map();
   plugin.app = {
+    secretStorage: { getSecret: (key) => secrets.get(key) ?? null, setSecret: (key, value) => secrets.set(key, value) },
     vault: { adapter: new FileSystemAdapter() },
     workspace: {
       getActiveFile: () => activeFile,
@@ -278,7 +339,8 @@ test("Obsidian 打开右侧面板，显示远程设置并阻止未配置时直�
   await plugin.command.callback();
   assert.match(document.body.textContent, /请先打开/);
   plugin.tab.display();
-  assert.match(plugin.tab.containerEl.textContent, /公众号凭据文件.*SSH 配置别名.*SSH 主机.*SSH 用户.*SSH 端口.*SSH 私钥路径/);
+  assert.match(plugin.tab.containerEl.textContent, /公众号账号.*默认主题.*默认配色.*远程发布/);
+  assert.doesNotMatch(plugin.tab.containerEl.textContent, /公众号凭据文件|SSH 配置别名/);
   activeFile = { extension: "md", path: path.relative(installation.workspace, installation.note) };
   fileOpened(activeFile);
   const view = rightLeaf.view;
@@ -295,6 +357,53 @@ test("Obsidian 打开右侧面板，显示远程设置并阻止未配置时直�
   assert.deepEqual(calls, []);
   await save.run();
   assert.equal(save.disabled, true);
-  assert.match(document.querySelector('[role="status"]').textContent, /远程 SSH 主机/);
+  assert.match(document.querySelector('[role="status"]').textContent, /请先在设置中添加公众号/);
   assert.deepEqual(calls, []);
+
+  const field = (name, selector = "input") => plugin.tab.containerEl.querySelector(`[data-setting-name="${name}"] ${selector}`);
+  const button = (name) => [...plugin.tab.containerEl.querySelectorAll("button")].find((element) => element.textContent === name);
+  const addAccount = async (name, appId, secret) => {
+    field("公众号名称").run(name);
+    field("AppID").run(appId);
+    field("AppSecret").run(secret);
+    await button("保存公众号设置").run();
+  };
+  await addAccount("测试直连", "fixture-app", "fixture-secret");
+  const directId = plugin.saved.defaultAccount;
+  assert.equal(plugin.saved.accounts[0].remote.enabled, false);
+  assert.doesNotMatch(JSON.stringify(plugin.saved), /fixture-secret/);
+  assert.deepEqual([...secrets.values()], ["fixture-secret"]);
+  assert.equal(document.querySelector('[data-setting-name="公众号"]'), null);
+
+  await button("添加公众号").run();
+  await addAccount("测试远程", "fixture-app-two", "fixture-secret-two");
+  const remoteId = plugin.saved.accounts[1].id;
+  field("使用 SSH 远程发布").run(true);
+  assert.equal(field("SSH 端口").value, "22");
+  await button("保存 SSH 设置").run();
+  assert.match(notices.at(-1), /服务器地址和登录用户/);
+  field("服务器地址").run("publish.example.com");
+  field("登录用户").run("publisher");
+  await button("保存 SSH 设置").run();
+  assert.equal(plugin.saved.accounts[1].remote.host, "publish.example.com");
+  assert.equal(plugin.saved.accounts[0].remote.enabled, false);
+  await button("设为默认").run();
+  assert.equal(plugin.saved.defaultAccount, remoteId);
+  await field("默认主题", "select").run("modern");
+  await field("默认配色", "select").run("green");
+  assert.equal(plugin.saved.theme, "modern");
+  assert.equal(plugin.saved.color, "green");
+
+  activeFile = { ...activeFile };
+  fileOpened(activeFile);
+  const accountPicker = document.querySelector('[data-setting-name="公众号"] select');
+  assert.equal(accountPicker.value, remoteId);
+  await accountPicker.run(directId);
+  const [nativePreview, nativeSave] = document.querySelectorAll("button");
+  await nativePreview.run();
+  assert.match(document.querySelector('[role="status"]').textContent, /测试直连/);
+  assert.match(document.querySelector("iframe").srcdoc, /#009874/i);
+  await nativeSave.run();
+  assert.match(document.querySelector('[role="status"]').textContent, /fixture-draft/);
+  assert.deepEqual(calls, ["/cgi-bin/token", "/cgi-bin/media/uploadimg", "/cgi-bin/material/add_material", "/cgi-bin/draft/add"]);
 });

@@ -31,5 +31,6 @@ export function renderMarkdownDocument(markdown: string, options?: {
 export function replaceMarkdownImagesWithPlaceholders(markdown: string, prefix: string): { images: ImagePlaceholder[]; markdown: string };
 export function resolveColorToken(value?: string): string | undefined;
 export function resolveContentImages(images: ImagePlaceholder[], baseDir: string, tempDir: string): Promise<Array<ImagePlaceholder & { localPath: string }>>;
+export function resolveMarkdownStyle(options?: { theme?: string }): { primaryColor: string };
 export function serializeFrontmatter(frontmatter: Record<string, string>): string;
 export function stripWrappingQuotes(value: string): string;
