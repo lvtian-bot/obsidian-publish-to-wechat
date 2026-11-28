@@ -17,9 +17,13 @@ export interface PublicationAccount {
   remote: RemoteSettings;
 }
 
+export const defaultTitleSources = ["property", "filename", "heading"] as const;
+export type DraftTitleSource = (typeof defaultTitleSources)[number];
+
 export interface VaultSettings {
   accounts: PublicationAccount[];
   defaultAccount: string;
+  titleSources: DraftTitleSource[];
   theme?: string;
   color?: string;
 }
@@ -40,8 +44,16 @@ export function sanitizeVaultSettings(data: unknown): VaultSettings {
     const secretId = typeof entry.secretId === "string" && /^[a-z0-9-]+$/.test(entry.secretId) ? entry.secretId : entry.id;
     return [{ id: entry.id, name: entry.name, appId: entry.appId, secretId, remote }];
   }) : [];
+  const savedSources = Array.isArray(record.titleSources) ? record.titleSources : [];
+  const titleSources = [...new Set(savedSources.filter(
+    (source): source is DraftTitleSource => defaultTitleSources.includes(source),
+  ))];
+  for (const source of defaultTitleSources) {
+    if (!titleSources.includes(source)) titleSources.push(source);
+  }
   return {
     accounts,
+    titleSources,
     defaultAccount: accounts.find((account) => account.id === record.defaultAccount)?.id ?? accounts[0]?.id ?? "",
     theme: typeof record.theme === "string" ? record.theme : undefined,
     color: typeof record.color === "string" ? record.color : undefined,

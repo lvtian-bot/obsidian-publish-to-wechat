@@ -6,6 +6,8 @@ Publish to WeChat 是基于 Jim Liu（宝玉）的 `baoyu-skills` 改造和开�
 
 本项目新增了 Obsidian 桌面界面和共用命令行入口，对上游代码做了程序接口、稿件标题识别、笔记库图片解析、默认配色、上传失败处理以及资源打包适配。
 
+正文一级标题使用 `marked` 15.0.12 解析，安装包收录其 MIT 许可。
+
 ## 上游沿用的代码和依赖
 
 `baoyu-md` 的部分代码来自 Doocs 的 `doocs/md`，沿用 WTFPL 2.0。发布包的 `LICENSES.txt` 保留该声明，并汇总打包所用运行时依赖提供的许可文本。 [Doocs/md](https://github.com/doocs/md)

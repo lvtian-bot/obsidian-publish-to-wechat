@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { App, Modal, Notice, PluginSettingTab, Setting, SettingGroup, type DropdownComponent, type Plugin } from "obsidian";
-import { defaultRemote, type PublicationAccount, type RemoteSettings, type VaultSettings } from "./publication-settings";
+import { defaultRemote, type DraftTitleSource, type PublicationAccount, type RemoteSettings, type VaultSettings } from "./publication-settings";
 
 type Publisher = typeof import("./publisher");
 
@@ -12,6 +12,12 @@ export interface SettingsHost extends Plugin {
   updateSettings(update: (settings: VaultSettings) => VaultSettings,
     secret?: { id: string; value: string; previousId?: string }): Promise<void>;
 }
+
+const titleSourceLabels: Record<DraftTitleSource, string> = {
+  property: "笔记的 title 属性",
+  filename: "文件名",
+  heading: "正文第一个一级标题",
+};
 
 const themeLabels: Record<string, string> = { default: "默认", grace: "优雅", simple: "简洁", modern: "现代" };
 const colors: Record<string, string> = {
@@ -57,6 +63,7 @@ export class WechatSettingTab extends PluginSettingTab {
   display() {
     this.containerEl.empty();
     this.renderAccount();
+    this.renderTitleSources();
     this.renderTypography();
     this.renderRemote();
   }
@@ -179,6 +186,43 @@ export class WechatSettingTab extends PluginSettingTab {
         } catch { new Notice("无法删除公众号。"); button.setDisabled(false); }
       }));
     modal.open();
+  }
+
+  private renderTitleSources() {
+    const container = this.containerEl.createDiv();
+    let saving = false;
+    const render = (focusSource?: DraftTitleSource) => {
+      container.empty();
+      const group = new SettingGroup(container).setHeading("默认标题来源");
+      group.addSetting((row) => row.setDesc("依次使用第一个有值的来源。在发布面板手动填写的标题优先。"));
+      const { titleSources } = this.plugin.settings;
+      let focusButton: HTMLButtonElement | undefined;
+      titleSources.forEach((source, index) => group.addSetting((row) => {
+        row.setName(titleSourceLabels[source]);
+        for (const [label, target] of [["上移", index - 1], ["下移", index + 1]] as const) {
+          const canMove = target >= 0 && target < titleSources.length;
+          row.addButton((button) => {
+            button.setButtonText(label).setDisabled(!canMove).onClick(async () => {
+              if (!canMove || saving) return;
+              saving = true;
+              const next = [...titleSources];
+              [next[index], next[target]] = [next[target]!, next[index]!];
+              try {
+                await this.plugin.updateSettings((settings) => ({ ...settings, titleSources: next }));
+              } catch (error) {
+                new Notice(this.plugin.publisher().messageFor(error));
+              } finally {
+                saving = false;
+                render(source);
+              }
+            });
+            if (focusSource === source && canMove) focusButton ??= button.buttonEl;
+          });
+        }
+      }));
+      if (container.isConnected) focusButton?.focus({ preventScroll: true });
+    };
+    render();
   }
 
   private renderTypography() {

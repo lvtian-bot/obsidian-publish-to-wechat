@@ -14,6 +14,7 @@ class DraftPanel {
   private prepared?: Prepared;
   private busy = false;
   private closed = false;
+  refreshDefaultTitle?: () => void;
 
   constructor(
     private readonly app: App, readonly source: TFile, private readonly root: string,
@@ -22,8 +23,7 @@ class DraftPanel {
   ) {}
 
   render(contentEl: HTMLElement) {
-    const property = this.app.metadataCache.getFileCache(this.source)?.frontmatter?.title;
-    const defaultTitle = this.publisher.resolveDraftTitle(this.source.basename, property);
+    const filePath = () => path.join(this.root, this.source.path);
     const settings = this.getSettings();
     const prefs = this.publisher.preferences(settings);
     let type: "news" | "newspic" = "news";
@@ -73,7 +73,7 @@ class DraftPanel {
     });
     new Setting(controls).setName("标题").addText((input) => {
       titleInput = input;
-      input.setPlaceholder("从笔记读取").setValue(defaultTitle)
+      input.setPlaceholder("从笔记读取").setValue(this.publisher.noteDraftTitle(filePath(), settings.titleSources))
         .onChange((value) => { title = value.trim(); invalidate(); });
     });
     new Setting(controls).setName("封面").addText((input) => input.setPlaceholder("图片路径或留空自动选择")
@@ -112,7 +112,7 @@ class DraftPanel {
             await view?.save();
             const profile = this.getSettings().accounts.find(({ id }) => id === account) ?? null;
             this.prepared = await this.publisher.prepareDraft({
-              file: path.join(this.root, this.source.path), workspace: this.root, title, cover, theme, color, type,
+              file: filePath(), workspace: this.root, title, cover, theme, color, type,
               settings: this.getSettings,
               profile,
               readCredentials: () => {
@@ -166,6 +166,17 @@ class DraftPanel {
         });
       });
     contentEl.append(status, frame);
+    this.refreshDefaultTitle = () => {
+      if (title || this.busy) return;
+      try {
+        const nextTitle = this.publisher.noteDraftTitle(filePath(), this.getSettings().titleSources);
+        if (titleInput.getValue() === nextTitle) return;
+        titleInput.setValue(nextTitle);
+        invalidate();
+      } catch (error) {
+        status.textContent = this.publisher.messageFor(error);
+      }
+    };
     updateButtons();
   }
 
@@ -202,6 +213,10 @@ class DraftView extends ItemView {
     this.showSource(this.panel?.source ?? this.app.workspace.getActiveFile(), true);
   }
 
+  refreshDefaultTitle() {
+    this.panel?.refreshDefaultTitle?.();
+  }
+
   showSource(file: TFile | null, refresh = false) {
     if (!refresh && file && this.panel?.source === file) return;
     // 聚焦侧栏或设置时，保留当前预览。
@@ -231,7 +246,7 @@ class DraftView extends ItemView {
 
 export default class WechatDraftsPlugin extends Plugin {
   root = "";
-  settings: VaultSettings = { accounts: [], defaultAccount: "" };
+  settings: VaultSettings = sanitizeVaultSettings(null);
   private writes = Promise.resolve();
   private loadedPublisher?: Publisher;
 
@@ -256,9 +271,12 @@ export default class WechatDraftsPlugin extends Plugin {
         try { this.app.secretStorage.setSecret(secretName(retiredId), ""); }
         catch { new Notice("旧 AppSecret 未能从本机密钥存储中清除。"); }
       }
-      if (previous.accounts !== next.accounts || previous.defaultAccount !== next.defaultAccount) {
+      const accountsChanged = previous.accounts !== next.accounts || previous.defaultAccount !== next.defaultAccount;
+      if (accountsChanged || previous.titleSources !== next.titleSources) {
         for (const { view } of this.app.workspace.getLeavesOfType(viewType)) {
-          if (view instanceof DraftView) view.refreshAccounts();
+          if (!(view instanceof DraftView)) continue;
+          if (accountsChanged) view.refreshAccounts();
+          else view.refreshDefaultTitle();
         }
       }
     });

@@ -127,15 +127,25 @@ test("从独立解压目录运行 AI 预览，保留原稿并解析根目录图�
   assert.deepEqual(result.calls, []);
 });
 
-test("稿件标题优先使用显式标题和笔记属性，缺省使用文件名并保留正文小节", (context) => {
+test("稿件标题按设置顺序取值，手动标题优先，一级标题忽略代码块和二级标题", (context) => {
   const installation = install(context);
-  const markdown = installation.markdown.replace("# 草稿联调", "## **一、决定**");
+  const draft = installation.markdown.replace("# 草稿联调", "## **一、决定**");
+  const bodyWithHeading = draft.replace("一段测试正文。", [
+    "> # 引用里的标题", "", "```md", "# 代码里的标题", "```", "",
+    "# **实际标题**", "", "# 后续一级标题", "", "一段测试正文。",
+  ].join("\n"));
+  const property = "title: 笔记属性\n";
+  const headingFirst = ["heading", "property", "filename"];
   const cases = [
-    { name: "文件名", property: "", args: [], expected: "测试 文章" },
-    { name: "笔记属性", property: "title: 笔记属性\n", args: [], expected: "笔记属性" },
-    { name: "显式标题", property: "title: 笔记属性\n", args: ["--title", "稿件标题"], expected: "稿件标题" },
+    { name: "文件名", property: "", expected: "测试 文章" },
+    { name: "笔记属性", property, expected: "笔记属性" },
+    { name: "文件名优先", property, order: ["filename", "property", "heading"], expected: "测试 文章" },
+    { name: "一级标题优先", property, order: headingFirst, markdown: bodyWithHeading, expected: "实际标题" },
+    { name: "找不到一级标题", property, order: headingFirst, expected: "笔记属性" },
+    { name: "显式标题", property, order: headingFirst, markdown: bodyWithHeading, args: ["--title", "稿件标题"], expected: "稿件标题" },
   ];
-  for (const { name, property, args, expected } of cases) {
+  for (const { name, property, order, markdown = draft, args = [], expected } of cases) {
+    fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ titleSources: order }));
     fs.writeFileSync(installation.note, markdown.replace("title: 草稿联调\n", property));
     const output = path.join(installation.temp, name + ".html");
     const result = runCli(installation, "preview", { extra: [...args, "--output", output] });
@@ -267,7 +277,7 @@ test("缺少图片在调用微信之前报错", (context) => {
 test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版", async (context) => {
   const installation = install(context);
   writeLegacyConfig(installation);
-  fs.writeFileSync(installation.note, installation.markdown.replace("一段测试正文。", "## 正文标题\n\n一段测试正文。"));
+  fs.writeFileSync(installation.note, installation.markdown.replace("# 草稿联调", "## 正文小节\n\n# **一级标题**"));
   const dom = new JSDOM("<body></body>");
   const { document } = dom.window;
   dom.window.HTMLElement.prototype.addClass = function (name) { this.classList.add(name); };
@@ -318,6 +328,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
       const input = document.createElement("input");
       const api = {
         inputEl: input,
+        getValue() { return input.value; },
         setPlaceholder(value) { input.placeholder = value; return api; },
         setValue(value) { input.value = value; return api; },
         onChange(callback) { input.run = (value) => { input.value = value; callback(value); }; return api; },
@@ -381,7 +392,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
     return previousLoad.call(this, name, ...args);
   };
   const cachedPublisher = require(installation.cli);
-  require.cache[installation.cli].exports = { ...cachedPublisher, resolveDraftTitle: () => "重载前的标题" };
+  require.cache[installation.cli].exports = { ...cachedPublisher, noteDraftTitle: () => "重载前的标题" };
   const plugin = new (require(path.join(installation.plugin, "main.js")).default)();
   plugin.manifest = { dir: `.obsidian/plugins/${id}` };
   let activeFile = null;
@@ -422,7 +433,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   await plugin.command.callback();
   assert.match(document.body.textContent, /请先打开/);
   plugin.tab.display();
-  assert.match(plugin.tab.containerEl.textContent, /公众号账号.*默认主题.*默认配色.*远程发布/);
+  assert.match(plugin.tab.containerEl.textContent, /公众号账号.*默认标题来源.*默认主题.*默认配色.*远程发布/);
   assert.doesNotMatch(plugin.tab.containerEl.textContent, /公众号凭据文件|SSH 配置别名|旧公众号/);
   assert.equal(plugin.tab.containerEl.querySelector('[data-setting-name="默认主题"] select').value, "default");
   activeFile = { extension: "md", basename: path.basename(installation.note, ".md"),
@@ -461,6 +472,22 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
     field("AppSecret").run(secret);
     await button("保存公众号设置").run();
   };
+  const titleField = document.querySelector('[data-setting-name="标题"] input');
+  const moveTitleSource = (name, label) => [...plugin.tab.containerEl
+    .querySelectorAll("[data-setting-name]")].find((row) => row.dataset.settingName === name)
+    .querySelectorAll("button")[label === "上移" ? 0 : 1];
+  assert.equal(moveTitleSource("笔记的 title 属性", "上移").disabled, true);
+  await moveTitleSource("正文第一个一级标题", "上移").run();
+  await moveTitleSource("正文第一个一级标题", "上移").run();
+  assert.deepEqual(plugin.saved.titleSources, ["heading", "property", "filename"]);
+  assert.equal(titleField.value, "一级标题");
+  titleField.run("手动填写");
+  await moveTitleSource("笔记的 title 属性", "上移").run();
+  assert.equal(titleField.value, "手动填写");
+  assert.deepEqual(plugin.saved.titleSources, ["property", "heading", "filename"]);
+  titleField.run("");
+  await preview.run();
+  assert.equal(titleField.value, "草稿联调");
   await addAccount("测试直连", "fixture-app", "fixture-secret");
   const directId = plugin.saved.defaultAccount;
   assert.equal(plugin.saved.accounts[0].remote.enabled, false);

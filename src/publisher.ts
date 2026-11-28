@@ -8,7 +8,7 @@ import { convertMarkdown } from "./baoyu/md-to-wechat";
 import { detectImageFormatFromBuffer } from "./baoyu/wechat-image-processor";
 import { extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType, type DraftCredentials } from "./baoyu/wechat-api";
 import { readVaultSettings, type PublicationAccount, type VaultSettings } from "./publication-settings";
-export { resolveDraftTitle } from "./baoyu/md-to-wechat";
+export { noteDraftTitle } from "./baoyu/md-to-wechat";
 export { readSshConnections } from "./ssh-configuration";
 export { normalizeRemoteConfig } from "./baoyu/wechat-remote-publish";
 
@@ -98,7 +98,8 @@ export async function prepareDraft(options: DraftOptions) {
   if (!fs.statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) throw new Error("找不到笔记库目录");
   const noteDirectory = path.dirname(file);
   const { profile } = options;
-  const defaults = preferences(options.settings());
+  const settings = options.settings();
+  const defaults = preferences(settings);
   const theme = options.theme || defaults.theme;
   if (!themes.includes(theme)) throw new Error(`未知排版主题：${theme}`);
   const articleType = options.type ?? "news";
@@ -115,7 +116,10 @@ export async function prepareDraft(options: DraftOptions) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "publish-to-wechat-"));
   const dispose = () => fs.rmSync(tempDir, { recursive: true, force: true });
   try {
-    const rendered = await convertMarkdown(file, { markdown, title: options.title, theme, color, citeStatus: options.cite ?? (articleType === "news"), tempDir, resolveLocalImage });
+    const rendered = await convertMarkdown(file, {
+      markdown, title: options.title, titleSources: settings.titleSources, theme, color,
+      citeStatus: options.cite ?? (articleType === "news"), tempDir, resolveLocalImage,
+    });
     const html = fs.readFileSync(rendered.htmlPath, "utf8");
     const body = extractHtmlContent(html);
     const images = rendered.contentImages;
