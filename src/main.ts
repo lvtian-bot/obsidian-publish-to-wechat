@@ -88,13 +88,11 @@ class DraftPanel {
     const controls = document.createElement("div");
     controls.addClass("wechat-draft-controls");
     contentEl.append(controls);
-    const target = document.createElement("div");
-    target.addClass("wechat-draft-target");
-    controls.append(target);
-    new Setting(target).setName("稿件类型").addDropdown((select) => select
+    const target = new Setting(controls).setName("稿件类型").addDropdown((select) => select
       .addOption("news", "文章").addOption("newspic", "贴图").setValue(type)
       .onChange((value) => { type = value as typeof type; invalidate(); }));
-    if (accounts.length > 1) new Setting(target).setName("公众号").addDropdown((select) => {
+    target.settingEl.addClass("wechat-draft-target");
+    if (accounts.length > 1) new Setting(controls).setName("公众号").addDropdown((select) => {
       for (const { id, name } of accounts) select.addOption(id, name);
       select.setValue(account).onChange((value) => { account = value; invalidate(); });
     });
@@ -105,7 +103,7 @@ class DraftPanel {
     });
     new Setting(controls).setName("封面").addText((input) => input.setPlaceholder("图片路径或留空自动选择")
       .onChange((value) => { cover = value.trim(); invalidate(); }));
-    new Setting(controls).setName("排版").addDropdown((select) => {
+    const typography = new Setting(controls).setName("排版").addDropdown((select) => {
       addThemeOptions(select, this.publisher.themes);
       select.selectEl.setAttribute("aria-label", "主题");
       select.setValue(theme).onChange((value) => { theme = value; invalidate(); });
@@ -114,6 +112,7 @@ class DraftPanel {
       select.selectEl.setAttribute("aria-label", "配色");
       select.setValue(color).onChange((value) => { color = value; invalidate(); });
     });
+    typography.settingEl.addClass("wechat-draft-typography");
 
     const formControls = Array.from(controls.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select"));
     const setBusy = (busy: boolean) => {
@@ -121,94 +120,92 @@ class DraftPanel {
       for (const control of formControls) control.disabled = busy;
       updateButtons();
     };
-    const actions = new Setting(controls);
-    actions.settingEl.addClass("wechat-draft-actions");
-    actions
-      .addButton((button) => {
-        previewButton = button.buttonEl;
-        button.setButtonText("预览").onClick(async () => {
-          if (this.busy) return;
-          invalidate();
-          setBusy(true);
-          const controller = new AbortController();
-          this.previewAbort = controller;
-          status.textContent = "正在生成预览…";
-          try {
-            const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
-            const view = activeView?.file === this.source ? activeView : this.app.workspace.getLeavesOfType("markdown")
-              .map((leaf) => leaf.view)
-              .find((candidate): candidate is MarkdownView => candidate instanceof MarkdownView && candidate.file === this.source);
-            await view?.save();
-            if (this.closed) return;
-            const profile = this.getSettings().accounts.find(({ id }) => id === account) ?? null;
-            this.prepared = await this.publisher.prepareDraft({
-              file: filePath(), workspace: this.root, title, cover, theme, color, type,
-              settings: this.getSettings,
-              profile,
-              progressivePreview: {
-                signal: controller.signal,
-                onDocument: (html) => {
-                  if (this.closed) return;
-                  documentBeforePreview = frame.contentDocument;
-                  frame.classList.toggle("wechat-draft-preview-phone", type === "news");
-                  frame.srcdoc = html;
-                  frame.hidden = false;
-                },
-                onImage: (placeholder, source) => {
-                  if (this.closed) return;
-                  pendingImages.set(placeholder, source);
-                  applyPreviewImages();
-                },
+    typography.addButton((button) => {
+      previewButton = button.buttonEl;
+      button.setButtonText("预览").onClick(async () => {
+        if (this.busy) return;
+        invalidate();
+        setBusy(true);
+        const controller = new AbortController();
+        this.previewAbort = controller;
+        status.textContent = "正在生成预览…";
+        try {
+          const activeView = this.app.workspace.getActiveViewOfType(MarkdownView);
+          const view = activeView?.file === this.source ? activeView : this.app.workspace.getLeavesOfType("markdown")
+            .map((leaf) => leaf.view)
+            .find((candidate): candidate is MarkdownView => candidate instanceof MarkdownView && candidate.file === this.source);
+          await view?.save();
+          if (this.closed) return;
+          const profile = this.getSettings().accounts.find(({ id }) => id === account) ?? null;
+          this.prepared = await this.publisher.prepareDraft({
+            file: filePath(), workspace: this.root, title, cover, theme, color, type,
+            settings: this.getSettings,
+            profile,
+            progressivePreview: {
+              signal: controller.signal,
+              onDocument: (html) => {
+                if (this.closed) return;
+                documentBeforePreview = frame.contentDocument;
+                frame.classList.toggle("wechat-draft-preview-phone", type === "news");
+                frame.srcdoc = html;
+                frame.hidden = false;
               },
-              readCredentials: () => {
-                if (!profile) throw new Error("请先在设置中添加公众号。");
-                const appSecret = this.readAppSecret(profile.secretId);
-                if (!appSecret) throw new Error("请在本机的插件设置中填写 AppSecret。");
-                return { appId: profile.appId, appSecret };
+              onImage: (placeholder, source) => {
+                if (this.closed) return;
+                pendingImages.set(placeholder, source);
+                applyPreviewImages();
               },
-              resolveImage: (reference) => {
-                const link = this.app.metadataCache.getFirstLinkpathDest(reference, this.source.path);
-                return link ? path.join(this.root, link.path) : undefined;
-              },
-            });
-            if (this.closed) {
-              this.prepared.dispose();
-              return;
-            }
-            const { title: renderedTitle, account: renderedAccount, imageCount, cover: renderedCover } = this.prepared.summary;
-            titleInput.setValue(renderedTitle);
-            status.textContent = `《${renderedTitle}》 · ${renderedAccount} · ${imageCount} 张图片 · ${renderedCover}`;
-          } catch (error) {
-            this.prepared?.dispose();
-            this.prepared = undefined;
-            if (!this.closed) status.textContent = this.publisher.messageFor(error);
-          } finally {
-            this.previewAbort = undefined;
-            setBusy(false);
+            },
+            readCredentials: () => {
+              if (!profile) throw new Error("请先在设置中添加公众号。");
+              const appSecret = this.readAppSecret(profile.secretId);
+              if (!appSecret) throw new Error("请在本机的插件设置中填写 AppSecret。");
+              return { appId: profile.appId, appSecret };
+            },
+            resolveImage: (reference) => {
+              const link = this.app.metadataCache.getFirstLinkpathDest(reference, this.source.path);
+              return link ? path.join(this.root, link.path) : undefined;
+            },
+          });
+          if (this.closed) {
+            this.prepared.dispose();
+            return;
           }
-        });
-      })
-      .addButton((button) => {
-        saveButton = button.buttonEl;
-        button.setButtonText("发布到公众号").setCta().onClick(async () => {
-          if (this.busy || !this.prepared) return;
-          setBusy(true);
-          const draft = this.prepared;
-          status.textContent = "正在上传图片并创建草稿…";
-          try {
-            const result = await draft.save();
-            status.textContent = `已存入公众号草稿箱。草稿 ID ${result.media_id}`;
-            new Notice(status.textContent, 10000);
-          } catch (error) {
-            status.textContent = this.publisher.messageFor(error);
-            if (this.closed) new Notice(status.textContent, 10000);
-          } finally {
-            draft.dispose();
-            this.prepared = undefined;
-            setBusy(false);
-          }
-        });
+          const { title: renderedTitle, cover: renderedCover } = this.prepared.summary;
+          titleInput.setValue(renderedTitle);
+          status.textContent = renderedCover === "缺少封面" ? renderedCover : "";
+        } catch (error) {
+          this.prepared?.dispose();
+          this.prepared = undefined;
+          if (!this.closed) status.textContent = this.publisher.messageFor(error);
+        } finally {
+          this.previewAbort = undefined;
+          setBusy(false);
+        }
       });
+    });
+    target.addButton((button) => {
+      saveButton = button.buttonEl;
+      saveButton.addClass("wechat-draft-save");
+      button.setButtonText("发布到公众号").setCta().onClick(async () => {
+        if (this.busy || !this.prepared) return;
+        setBusy(true);
+        const draft = this.prepared;
+        status.textContent = "正在上传图片并创建草稿…";
+        try {
+          const result = await draft.save();
+          status.textContent = `已存入公众号草稿箱。草稿 ID ${result.media_id}`;
+          new Notice(status.textContent, 10000);
+        } catch (error) {
+          status.textContent = this.publisher.messageFor(error);
+          if (this.closed) new Notice(status.textContent, 10000);
+        } finally {
+          draft.dispose();
+          this.prepared = undefined;
+          setBusy(false);
+        }
+      });
+    });
     contentEl.append(status, frame);
     this.refreshDefaultTitle = () => {
       if (title || this.busy) return;

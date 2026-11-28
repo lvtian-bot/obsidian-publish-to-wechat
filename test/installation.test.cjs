@@ -86,7 +86,7 @@ function fakeFetch(calls, mode, expectedType) {
           assert.equal(article.thumb_media_id, "fixture-image");
           assert.match(article.content, /mmbiz\.qpic\.cn\/fixture\.jpg/);
           assert.doesNotMatch(article.content, /WECHATIMGPH/);
-          assert.doesNotMatch(article.content, /<body\b|max-width:390px/);
+          assert.doesNotMatch(article.content, /<body\b|max-width:390px|zoom:/);
         } else {
           assert.deepEqual(article.image_info.image_list, [{ image_media_id: "fixture-image" }]);
         }
@@ -124,7 +124,9 @@ test("从独立解压目录运行 AI 预览，保留原稿并解析根目录图�
   assert.equal(summary.imageCount, 1);
   assert.equal(summary.cover, "指定封面");
   assert.equal(summary.theme, "modern");
-  assert.match(fs.readFileSync(output, "utf8"), /data:image\/webp;base64,/);
+  const html = fs.readFileSync(output, "utf8");
+  assert.match(html, /data:image\/webp;base64,/);
+  assert.doesNotMatch(html, /body\{zoom:/);
   assert.equal(fs.readFileSync(installation.note, "utf8"), installation.markdown);
   assert.deepEqual(result.calls, []);
 });
@@ -292,7 +294,20 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   const previousFetch = global.fetch;
   const calls = [];
   global.document = document;
-  global.fetch = fakeFetch(calls, "success", "news");
+  const fetchDraft = fakeFetch(calls, "success", "news");
+  global.fetch = (input, init) => {
+    if (new URL(input).pathname === "/cgi-bin/draft/add") {
+      const [{ content }] = JSON.parse(init.body).articles;
+      const draft = new JSDOM(content);
+      try {
+        assert.equal([...draft.window.document.querySelectorAll("p")]
+          .find((element) => element.textContent === "一段测试正文。").style.fontSize, "15px");
+      } finally {
+        draft.window.close();
+      }
+    }
+    return fetchDraft(input, init);
+  };
   const previousLoad = Module._load;
   const previousConfigHome = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = path.join(installation.temp, "legacy-user-config");
@@ -459,12 +474,19 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   assert.equal(initialColor.selectedOptions[0].text, "天空蓝");
   assert.ok([...initialColor.options].every((option) => option.value !== ""));
   assert.equal(document.querySelector('[data-setting-name="排版"] input'), null);
-  const [preview, save] = document.querySelectorAll("button");
+  const draftButtons = () => ({
+    preview: document.querySelector('[data-setting-name="排版"] button'),
+    save: document.querySelector('[data-setting-name="稿件类型"] button'),
+  });
+  const { preview, save } = draftButtons();
+  assert.equal(preview.textContent, "预览");
+  assert.equal(preview.previousElementSibling, initialColor);
   assert.equal(save.textContent, "发布到公众号");
+  assert.ok(save.classList.contains("wechat-draft-save"));
   assert.equal(save.disabled, true);
   await preview.run();
   assert.equal(save.disabled, false, document.body.textContent);
-  assert.match(document.querySelector('[role="status"]').textContent, /未配置公众号/);
+  assert.equal(document.querySelector('[role="status"]').textContent, "");
   const previewFrame = document.querySelector("iframe");
   assert.ok(previewFrame.classList.contains("wechat-draft-preview-phone"));
   assert.equal(previewFrame.style.getPropertyValue("--wechat-article-preview-width"), "390px");
@@ -473,6 +495,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   assert.equal(phonePreview.window.document.body.style.paddingLeft, "20px");
   assert.equal(phonePreview.window.document.body.style.paddingRight, "20px");
   assert.equal(phonePreview.window.document.body.style.maxWidth, "390px");
+  assert.match(phonePreview.window.document.head.textContent, /body\{zoom:0\.875\}/);
   const previewImage = phonePreview.window.document.querySelector("img");
   assert.match(previewImage.dataset.wechatPreviewImage, /^WECHATIMGPH_/);
   Object.defineProperty(previewFrame, "contentDocument", { value: phonePreview.window.document });
@@ -556,10 +579,11 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   await panelTheme.run("modern");
   await panelColor.run("green");
   await accountPicker.run(directId);
-  const [nativePreview, nativeSave] = document.querySelectorAll("button");
+  const { preview: nativePreview, save: nativeSave } = draftButtons();
   await nativePreview.run();
-  assert.match(document.querySelector('[role="status"]').textContent, /测试直连/);
+  assert.equal(document.querySelector('[role="status"]').textContent, "");
   assert.match(document.querySelector("iframe").srcdoc, /#009874/i);
+  assert.match(document.querySelector("iframe").srcdoc, /body\{zoom:0\.9333333333333333\}/);
   await nativeSave.run();
   assert.match(document.querySelector('[role="status"]').textContent, /fixture-draft/);
   assert.deepEqual(calls, ["/cgi-bin/token", "/cgi-bin/media/uploadimg", "/cgi-bin/material/add_material", "/cgi-bin/draft/add"]);
@@ -586,7 +610,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
     installation.markdown, `![慢图](${base}/slow.png)`, `![下一张](${base}/next.png)`,
   ].join("\n\n"));
   fileOpened({ ...activeFile });
-  const [progressivePreview, progressiveSave] = document.querySelectorAll("button");
+  const { preview: progressivePreview, save: progressiveSave } = draftButtons();
   const completion = progressivePreview.run();
   const blockedImage = await imageRequested;
   try {
