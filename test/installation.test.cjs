@@ -166,7 +166,7 @@ test("命令行忽略旧配置，提交必须显式提供凭据", (context) => {
   assert.equal(preview.status, 0, preview.stderr);
   assert.doesNotMatch(fs.readFileSync(output, "utf8"), /font-size:\s*99px/);
   const { account, author, theme, color } = JSON.parse(preview.stdout);
-  assert.deepEqual({ account, author, theme, color }, { account: "未配置公众号", author: "", theme: "default", color: "" });
+  assert.deepEqual({ account, author, theme, color }, { account: "未配置公众号", author: "", theme: "default", color: "sky" });
   assert.deepEqual(preview.calls, []);
 
   const missing = runCli(installation, "draft", { credentials: null });
@@ -228,6 +228,11 @@ test("AI 命令行可提交文章和贴图，支持内置 WebP 解码", (context
 
 test("命令行读取笔记库默认排版，显式参数优先", (context) => {
   const installation = install(context);
+  fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ theme: "modern", color: "" }));
+  const legacy = runCli(installation, "preview");
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(JSON.parse(legacy.stdout).color, "orange");
+
   fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ theme: "modern", color: "green" }));
   const configured = runCli(installation, "preview");
   assert.equal(configured.status, 0, configured.stderr);
@@ -318,6 +323,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
         selectEl: select,
         addOption(value, text) { const option = document.createElement("option"); Object.assign(option, { value, text }); select.append(option); return api; },
         setValue(value) { select.value = value; return api; },
+        setDisabled(disabled) { select.disabled = disabled; return api; },
         onChange(callback) { select.run = async (value) => { select.value = value; await callback(value); }; return api; },
       };
       this.controlEl.append(select);
@@ -447,8 +453,9 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   assert.equal(document.querySelector('[data-setting-name="标题"] input').value, "草稿联调");
   const initialTheme = document.querySelector('select[aria-label="主题"]');
   const initialColor = document.querySelector('select[aria-label="配色"]');
-  assert.equal(initialTheme.selectedOptions[0].text, "默认");
-  assert.equal(initialColor.selectedOptions[0].text, "跟随主题");
+  assert.equal(initialTheme.selectedOptions[0].text, "基础");
+  assert.equal(initialColor.selectedOptions[0].text, "天空蓝");
+  assert.ok([...initialColor.options].every((option) => option.value !== ""));
   assert.equal(document.querySelector('[data-setting-name="排版"] input'), null);
   const [preview, save] = document.querySelectorAll("button");
   assert.equal(save.textContent, "发布到公众号");
@@ -509,10 +516,13 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   assert.equal(plugin.saved.accounts[0].remote.enabled, false);
   await button("设为默认").run();
   assert.equal(plugin.saved.defaultAccount, remoteId);
+  assert.equal(button("恢复默认排版").disabled, true);
   await field("默认主题", "select").run("modern");
+  assert.equal(plugin.saved.color, "sky");
   await field("默认配色", "select").run("green");
   assert.equal(plugin.saved.theme, "modern");
   assert.equal(plugin.saved.color, "green");
+  assert.equal(button("恢复默认排版").disabled, false);
 
   activeFile = { ...activeFile };
   fileOpened(activeFile);
@@ -524,8 +534,10 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   assert.equal(panelColor.selectedOptions[0].text, "绿色");
   assert.deepEqual([...panelColor.options].map((option) => option.text),
     [...field("默认配色", "select").options].map((option) => option.text));
+  await panelTheme.run("simple");
   await panelColor.run("blue");
-  assert.equal(plugin.saved.color, "green");
+  assert.deepEqual([plugin.saved.theme, plugin.saved.color], ["modern", "green"]);
+  await panelTheme.run("modern");
   await panelColor.run("green");
   await accountPicker.run(directId);
   const [nativePreview, nativeSave] = document.querySelectorAll("button");
@@ -535,4 +547,14 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   await nativeSave.run();
   assert.match(document.querySelector('[role="status"]').textContent, /fixture-draft/);
   assert.deepEqual(calls, ["/cgi-bin/token", "/cgi-bin/media/uploadimg", "/cgi-bin/material/add_material", "/cgi-bin/draft/add"]);
+
+  const savedAccounts = plugin.saved.accounts;
+  const savedTitleSources = plugin.saved.titleSources;
+  await button("恢复默认排版").run();
+  assert.deepEqual([plugin.saved.theme, plugin.saved.color], ["default", "sky"]);
+  assert.equal(field("默认主题", "select").selectedOptions[0].text, "基础");
+  assert.equal(field("默认配色", "select").selectedOptions[0].text, "天空蓝");
+  assert.equal(button("恢复默认排版").disabled, true);
+  assert.deepEqual(plugin.saved.accounts, savedAccounts);
+  assert.deepEqual(plugin.saved.titleSources, savedTitleSources);
 });

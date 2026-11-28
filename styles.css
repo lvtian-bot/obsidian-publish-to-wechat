@@ -79,3 +79,55 @@
   border-radius: var(--radius-s);
   background: white;
 }
+
+.wechat-settings {
+  display: grid;
+  gap: var(--size-4-6);
+  container-type: inline-size;
+}
+
+.wechat-settings > .setting-group {
+  min-width: 0;
+  margin: 0;
+}
+
+.wechat-settings .setting-item:not(.setting-item-heading) {
+  column-gap: var(--size-4-3);
+  padding-block: var(--size-4-3);
+}
+
+.wechat-settings .setting-item-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wechat-settings .setting-item-control {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.wechat-settings .setting-item-control :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.wechat-settings .setting-item-info:empty,
+.wechat-settings .setting-item-control:empty {
+  display: none;
+}
+
+@container (max-width: 380px) {
+  .wechat-settings .setting-item:not(.setting-item-heading) {
+    align-items: stretch;
+    flex-direction: column;
+    gap: var(--size-4-2);
+  }
+
+  .wechat-settings .setting-item-info {
+    margin: 0;
+  }
+
+  .wechat-settings .setting-item-control {
+    justify-content: flex-start;
+  }
+}

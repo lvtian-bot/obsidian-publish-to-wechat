@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
-import { parseFrontmatter } from "baoyu-md";
+import { COLOR_PRESETS, parseFrontmatter, resolveMarkdownStyle } from "baoyu-md";
 import { convertMarkdown } from "./baoyu/md-to-wechat";
 import { detectImageFormatFromBuffer } from "./baoyu/wechat-image-processor";
 import { extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType, type DraftCredentials } from "./baoyu/wechat-api";
@@ -29,6 +29,7 @@ export interface DraftOptions {
 }
 
 export const themes = ["default", "grace", "simple", "modern"];
+export const defaultTypography = { theme: "default", color: "sky" } as const;
 
 export function workspaceFor(file: string): string {
   let directory = path.dirname(path.resolve(file));
@@ -44,7 +45,15 @@ export function workspaceFor(file: string): string {
 }
 
 export function preferences(vault: VaultSettings) {
-  return { theme: vault.theme || "default", color: vault.color ?? "" };
+  const theme = vault.theme && themes.includes(vault.theme) ? vault.theme : defaultTypography.theme;
+  const savedColor = vault.color?.trim();
+  if (savedColor) return { theme, color: savedColor };
+  if (theme === defaultTypography.theme) return defaultTypography;
+
+  // 原来没有保存配色时，保留该主题在升级前实际使用的主色。
+  const primaryColor = resolveMarkdownStyle({ theme }).primaryColor;
+  const preset = Object.entries(COLOR_PRESETS).find(([, color]) => color === primaryColor);
+  return { theme, color: preset?.[0] ?? primaryColor };
 }
 
 function isFile(filename: string): boolean {

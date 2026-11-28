@@ -29,7 +29,7 @@ class DraftPanel {
     let type: "news" | "newspic" = "news";
     const { accounts } = settings;
     let account = settings.defaultAccount;
-    let theme = this.publisher.themes.includes(prefs.theme) ? prefs.theme : "default";
+    let theme = prefs.theme;
     let color = prefs.color;
     let title = "";
     let cover = "";
