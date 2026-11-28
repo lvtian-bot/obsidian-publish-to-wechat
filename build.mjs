@@ -37,6 +37,9 @@ const bundledAssets = {
       const themeCss = cssFiles(path.join(dirname, "themes"));
       const codeCss = cssFiles(path.join(dirname, "code-themes"));
       let source = read(entry);
+      const configLoader = source.match(/^function loadExtendConfig\(\) \{\n[\s\S]*?^\}/m)?.[0];
+      if (!configLoader) throw new Error("找不到上游排版配置读取函数");
+      source = replaceRequired(source, configLoader, "function loadExtendConfig() { return {}; }");
       const start = source.indexOf("function discoverThemesFromDir(");
       const end = source.indexOf("function normalizeThemeCss(", start);
       if (start < 0 || end < 0) throw new Error("找不到宝玉主题读取函数");

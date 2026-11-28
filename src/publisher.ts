@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { parseFrontmatter } from "baoyu-md";
 import { convertMarkdown } from "./baoyu/md-to-wechat";
@@ -13,7 +14,7 @@ export { normalizeRemoteConfig } from "./baoyu/wechat-remote-publish";
 export interface DraftOptions {
   settings: () => VaultSettings;
   profile: PublicationAccount | null;
-  readCredentials: () => DraftCredentials;
+  readCredentials: () => DraftCredentials | Promise<DraftCredentials>;
   file: string;
   workspace?: string;
   title?: string;
@@ -144,10 +145,10 @@ export async function prepareDraft(options: DraftOptions) {
         if (submitted) throw new Error("本次预览已提交过，请刷新预览后核对草稿箱");
         if (summary.cover === "缺少封面") throw new Error("请选择封面或在正文中加入图片");
         submitted = true;
+        const credentials = await options.readCredentials();
         if (profile && options.settings().accounts.find(({ id }) => id === profile.id) !== profile) {
           throw new Error("公众号设置已更改，请重新预览。");
         }
-        const credentials = options.readCredentials();
         if (profile && credentials.appId !== profile.appId) throw new Error("提供的 AppID 与所选公众号不一致。");
         const remote = profile?.remote;
         const result = await submitDraft({
@@ -183,11 +184,11 @@ function cliProfile(settings: VaultSettings, account?: string): PublicationAccou
   return matches[0]!;
 }
 
-function readCliCredentials(fromStdin: boolean): DraftCredentials {
+async function readCliCredentials(fromStdin: boolean): Promise<DraftCredentials> {
   if (!fromStdin || process.stdin.isTTY) throw new Error("命令行提交需要通过 --credentials-stdin 从标准输入提供公众号凭据。");
   let data: unknown;
   try {
-    data = JSON.parse(fs.readFileSync(0, "utf8"));
+    data = JSON.parse(await text(process.stdin));
   } catch {
     throw new Error("无法读取公众号凭据，请通过标准输入提供包含 appId 和 appSecret 的 JSON 对象。");
   }

@@ -41,6 +41,9 @@ function install(context) {
 }
 
 function writeLegacyConfig(installation) {
+  const rendererConfig = path.join(installation.temp, "legacy-user-config", "baoyu-skills", "baoyu-markdown-to-html");
+  fs.mkdirSync(rendererConfig, { recursive: true });
+  fs.writeFileSync(path.join(rendererConfig, "EXTEND.md"), "---\ndefault_font_size: 99px\n---\n");
   const config = path.join(installation.workspace, ".baoyu-skills", "baoyu-post-to-wechat");
   fs.mkdirSync(config, { recursive: true });
   fs.writeFileSync(path.join(config, "EXTEND.md"),
@@ -102,7 +105,8 @@ function runCli(installation, command, {
   const credentialOption = stdin === undefined ? [] : ["--credentials-stdin"];
   const result = spawnSync(process.execPath, ["--require", preload, installation.cli, command, installation.note, ...extra, ...credentialOption], {
     cwd: installation.temp,
-    env: { ...process.env, WECHAT_APP_ID: "fixture-app", WECHAT_APP_SECRET: "fixture-secret" },
+    env: { ...process.env, XDG_CONFIG_HOME: path.join(installation.temp, "legacy-user-config"),
+      WECHAT_APP_ID: "fixture-app", WECHAT_APP_SECRET: "fixture-secret" },
     input: stdin,
     encoding: "utf8",
   });
@@ -127,8 +131,10 @@ test("命令行忽略旧配置，提交必须显式提供凭据", (context) => {
   const installation = install(context);
   writeLegacyConfig(installation);
   fs.writeFileSync(installation.note, installation.markdown.replace("author: 测试作者\n", ""));
-  const preview = runCli(installation, "preview");
+  const output = path.join(installation.temp, "旧配置隔离.html");
+  const preview = runCli(installation, "preview", { extra: ["--output", output] });
   assert.equal(preview.status, 0, preview.stderr);
+  assert.doesNotMatch(fs.readFileSync(output, "utf8"), /font-size:\s*99px/);
   const { account, author, theme, color } = JSON.parse(preview.stdout);
   assert.deepEqual({ account, author, theme, color }, { account: "未配置公众号", author: "", theme: "default", color: "" });
   assert.deepEqual(preview.calls, []);
@@ -251,6 +257,8 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   global.document = document;
   global.fetch = fakeFetch(calls, "success", "news");
   const previousLoad = Module._load;
+  const previousConfigHome = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = path.join(installation.temp, "legacy-user-config");
   const prevId = process.env.WECHAT_APP_ID;
   const prevSecret = process.env.WECHAT_APP_SECRET;
   process.env.WECHAT_APP_ID = "unused-env-app";
@@ -259,6 +267,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
     Module._load = previousLoad;
     global.document = previousDocument;
     global.fetch = previousFetch;
+    if (previousConfigHome === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = previousConfigHome;
     if (prevId === undefined) delete process.env.WECHAT_APP_ID; else process.env.WECHAT_APP_ID = prevId;
     if (prevSecret === undefined) delete process.env.WECHAT_APP_SECRET; else process.env.WECHAT_APP_SECRET = prevSecret;
     dom.window.close();
@@ -407,6 +416,7 @@ test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版"
   assert.equal(save.disabled, false, document.body.textContent);
   assert.match(document.querySelector('[role="status"]').textContent, /未配置公众号/);
   assert.match(document.querySelector("iframe").srcdoc, /data:image\/webp/);
+  assert.doesNotMatch(document.querySelector("iframe").srcdoc, /font-size:\s*99px/);
   assert.deepEqual(calls, []);
   await save.run();
   assert.equal(save.disabled, true);
