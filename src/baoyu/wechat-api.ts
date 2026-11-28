@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadCredentials, type ResolvedAccount } from "./wechat-extend-config.ts";
 import {
   type WechatUploadAsset,
   prepareWechatBodyImageUpload,
@@ -8,7 +7,7 @@ import {
 } from "./wechat-image-processor.ts";
 import { loadUploadAsset } from "./wechat-image-loader.ts";
 import { wechatHttp, buildMultipart, type WechatClient } from "./wechat-http.ts";
-import { normalizeRemoteConfig, withSshTunnel } from "./wechat-remote-publish.ts";
+import { normalizeRemoteConfig, withSshTunnel, type RemotePublishConfig } from "./wechat-remote-publish.ts";
 
 interface AccessTokenResponse {
   access_token?: string;
@@ -386,12 +385,15 @@ export function extractHtmlContent(html: string): string {
   return html.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1]?.trim() ?? html;
 }
 
+export interface DraftCredentials {
+  appId: string;
+  appSecret: string;
+}
+
 export async function submitDraft(input: {
-  credentials?: { appId: string; appSecret: string };
-  sshAlias?: string;
-  workspace: string;
+  credentials: DraftCredentials;
+  remote?: RemotePublishConfig;
   baseDir: string;
-  account: ResolvedAccount;
   title: string;
   html: string;
   images: ImageInfo[];
@@ -401,9 +403,7 @@ export async function submitDraft(input: {
   sourceUrl?: string;
   coverPath?: string;
 }): Promise<{ mediaId: string; method: "api" | "remote-api" }> {
-  const { account } = input;
-  const credentials = input.credentials ?? loadCredentials(account, input.workspace);
-  const useRemote = account.default_publish_method === "remote-api";
+  const { credentials, remote } = input;
   const send = async (client: WechatClient) => {
     const token = await fetchAccessToken(credentials.appId, credentials.appSecret, client);
     const { html, firstCoverMediaId, imageMediaIds } = await uploadImagesInHtml(
@@ -422,24 +422,10 @@ export async function submitDraft(input: {
       articleType: input.articleType,
       contentSourceUrl: input.sourceUrl,
       imageMediaIds,
-      needOpenComment: account.need_open_comment,
-      onlyFansCanComment: account.only_fans_can_comment,
     }, token, client);
     if (!result.media_id) throw new Error("微信未返回草稿 ID，请先核对草稿箱");
     return result.media_id;
   };
-  const mediaId = useRemote
-    ? await withSshTunnel(normalizeRemoteConfig({
-        sshAlias: input.sshAlias,
-        host: account.remote_publish_host ?? "",
-        user: account.remote_publish_user,
-        port: account.remote_publish_port,
-        identityFile: account.remote_publish_identity_file,
-        knownHostsFile: account.remote_publish_known_hosts_file,
-        strictHostKeyChecking: account.remote_publish_strict_host_key_checking,
-        connectTimeout: account.remote_publish_connect_timeout,
-        proxyJump: account.remote_publish_proxy_jump,
-      }), send)
-    : await send(wechatHttp);
-  return { mediaId, method: useRemote ? "remote-api" : "api" };
+  const mediaId = remote ? await withSshTunnel(normalizeRemoteConfig(remote), send) : await send(wechatHttp);
+  return { mediaId, method: remote ? "remote-api" : "api" };
 }

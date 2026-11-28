@@ -35,7 +35,7 @@ export class WechatSettingTab extends PluginSettingTab {
   }
 
   private get account(): PublicationAccount | undefined {
-    return this.plugin.settings.accounts?.find(({ id }) => id === this.accountId);
+    return this.plugin.settings.accounts.find(({ id }) => id === this.accountId);
   }
 
   private select(id: string) {
@@ -56,7 +56,7 @@ export class WechatSettingTab extends PluginSettingTab {
     const account = this.account;
     const group = new SettingGroup(this.containerEl).setHeading("公众号账号");
     group.addSetting((row) => row.setName("选择公众号").addDropdown((select) => {
-      for (const { id, name } of this.plugin.settings.accounts ?? []) {
+      for (const { id, name } of this.plugin.settings.accounts) {
         select.addOption(id, id === this.plugin.settings.defaultAccount ? `${name}（默认）` : name);
       }
       if (!account) select.addOption("", "新公众号");
@@ -130,7 +130,7 @@ export class WechatSettingTab extends PluginSettingTab {
     const secretId = secret ? randomUUID() : previous!.secretId;
     try {
       await this.plugin.updateSettings((settings) => {
-        const accounts = settings.accounts ?? [];
+        const { accounts } = settings;
         if (accounts.some((account) => account.id !== id && account.appId === appId)) throw new Error("这个 AppID 已添加。");
         const current = accounts.find((account) => account.id === id);
         if (previous && !current) throw new Error("公众号不存在。");
@@ -158,7 +158,7 @@ export class WechatSettingTab extends PluginSettingTab {
         button.setDisabled(true);
         try {
           await this.plugin.updateSettings((settings) => {
-            const accounts = settings.accounts?.filter(({ id }) => id !== account.id) ?? [];
+            const accounts = settings.accounts.filter(({ id }) => id !== account.id);
             return {
               ...settings, accounts,
               defaultAccount: settings.defaultAccount === account.id ? accounts[0]?.id ?? "" : settings.defaultAccount,
@@ -175,7 +175,7 @@ export class WechatSettingTab extends PluginSettingTab {
   private renderTypography() {
     const group = new SettingGroup(this.containerEl).setHeading("排版");
     const publisher = this.plugin.publisher();
-    const { theme, color } = publisher.preferences(this.plugin.root, this.plugin.settings);
+    const { theme, color } = publisher.preferences(this.plugin.settings);
     group.addSetting((row) => row.setName("默认主题").setDesc("打开发布面板时自动选用。").addDropdown((select) => {
       for (const name of publisher.themes) select.addOption(name, themeLabels[name] ?? name);
       select.setValue(publisher.themes.includes(theme) ? theme : "default")
@@ -271,7 +271,7 @@ export class WechatSettingTab extends PluginSettingTab {
         button.setDisabled(true);
         try {
           await this.plugin.updateSettings((settings) => ({
-            ...settings, accounts: settings.accounts?.map((entry) => entry.id === account.id ? { ...entry, remote } : entry),
+            ...settings, accounts: settings.accounts.map((entry) => entry.id === account.id ? { ...entry, remote } : entry),
           }));
           if (draft === this.remoteDraft && JSON.stringify(draft) === submitted) {
             Object.assign(draft, remote);

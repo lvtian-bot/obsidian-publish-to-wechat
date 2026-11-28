@@ -2,7 +2,7 @@ import { spawn, type ChildProcessByStdio } from "node:child_process";
 import net from "node:net";
 import type { Readable } from "node:stream";
 
-import type { StrictHostKeyChecking } from "./wechat-extend-config.ts";
+type StrictHostKeyChecking = "yes" | "no" | "accept-new";
 import type { WechatClient } from "./wechat-http.ts";
 import { createSocksClient } from "./wechat-socks-http.ts";
 
