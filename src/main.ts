@@ -26,13 +26,10 @@ class DraftPanel {
     heading.textContent = this.source.basename || this.source.path;
     contentEl.append(heading);
     const settings = this.getSettings();
-    const prefs = this.publisher.preferences(this.root, settings);
+    const prefs = this.publisher.preferences(settings);
     let type: "news" | "newspic" = "news";
-    const usePluginAccounts = settings.accounts !== undefined || (!settings.legacy && !prefs.hasLegacyAccount);
-    const accounts = usePluginAccounts ? settings.accounts?.map(({ id, name }) => ({ alias: id, name })) ?? [] : prefs.accounts;
-    const configuredAccount = prefs.accounts.find((entry) => entry.alias === settings.legacy?.account);
-    let account = settings.accounts ? settings.defaultAccount
-      : configuredAccount?.alias ?? prefs.accounts.find((entry) => entry.preferred)?.alias ?? (prefs.accounts.length === 1 ? prefs.accounts[0]!.alias : "");
+    const { accounts } = settings;
+    let account = settings.defaultAccount;
     let theme = prefs.theme;
     let color = prefs.color;
     let title = "";
@@ -67,8 +64,7 @@ class DraftPanel {
       .addOption("news", "文章").addOption("newspic", "贴图").setValue(type)
       .onChange((value) => { type = value as typeof type; invalidate(); }));
     if (accounts.length > 1) new Setting(controls).setName("公众号").addDropdown((select) => {
-      if (!account) select.addOption("", "请选择账号");
-      for (const entry of accounts) select.addOption(entry.alias, entry.name);
+      for (const { id, name } of accounts) select.addOption(id, name);
       select.setValue(account).onChange((value) => { account = value; invalidate(); });
     });
     new Setting(controls).setName("标题").addText((input) => input.setPlaceholder("从笔记读取")
@@ -101,13 +97,17 @@ class DraftPanel {
               .map((leaf) => leaf.view)
               .find((candidate): candidate is MarkdownView => candidate instanceof MarkdownView && candidate.file === this.source);
             await view?.save();
-            const profiles = this.getSettings().accounts;
-            const profile = usePluginAccounts ? profiles?.find(({ id }) => id === account) ?? null : undefined;
+            const profile = this.getSettings().accounts.find(({ id }) => id === account) ?? null;
             this.prepared = await this.publisher.prepareDraft({
-              file: path.join(this.root, this.source.path), workspace: this.root, account, title, cover, theme, color, type,
+              file: path.join(this.root, this.source.path), workspace: this.root, title, cover, theme, color, type,
               settings: this.getSettings,
               profile,
-              readAppSecret: profile ? () => this.readAppSecret(profile.secretId) : undefined,
+              readCredentials: () => {
+                if (!profile) throw new Error("请先在设置中添加公众号。");
+                const appSecret = this.readAppSecret(profile.secretId);
+                if (!appSecret) throw new Error("请在本机的插件设置中填写 AppSecret。");
+                return { appId: profile.appId, appSecret };
+              },
               resolveImage: (reference) => {
                 const link = this.app.metadataCache.getFirstLinkpathDest(reference, this.source.path);
                 return link ? path.join(this.root, link.path) : undefined;
@@ -217,7 +217,7 @@ class DraftView extends ItemView {
 
 export default class WechatDraftsPlugin extends Plugin {
   root = "";
-  settings: VaultSettings = { defaultAccount: "" };
+  settings: VaultSettings = { accounts: [], defaultAccount: "" };
   private writes = Promise.resolve();
 
   readAppSecret(id: string) {

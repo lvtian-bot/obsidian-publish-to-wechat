@@ -115,7 +115,7 @@ Publish to WeChat 是 Obsidian 桌面插件，源码仓库名为 `obsidian-publi
 ## 2. 技术概况
 
 - 使用 TypeScript、Obsidian 插件 API、Node.js 和 esbuild。插件入口是 `src/main.ts`，共享发布入口是 `src/publisher.ts`，宝玉派生代码位于 `src/baoyu/`。
-- 界面与命令行复用稿件准备、排版、附件处理和微信 API 调用。账号配置从宝玉配置和运行环境读取。供预览和上传使用的中间文件保存在临时目录。
+- 界面与命令行复用稿件准备、排版、附件处理和微信 API 调用。账号与排版偏好由插件设置管理，Obsidian 从本机密钥存储读取 AppSecret，独立命令行提交时显式接收凭据。供预览和上传使用的中间文件保存在临时目录。
 - 维护时先定位相关模块和验证边界。整体设计与模块入口见 [技术架构](docs/技术架构.md)。
 
 ## 3. 开发、构建与验证

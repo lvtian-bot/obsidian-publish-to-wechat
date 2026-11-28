@@ -1,23 +1,22 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { parseFrontmatter } from "baoyu-md";
 import { convertMarkdown } from "./baoyu/md-to-wechat";
 import { detectImageFormatFromBuffer } from "./baoyu/wechat-image-processor";
-import { extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType } from "./baoyu/wechat-api";
-import { loadCredentials, loadWechatExtendConfig, resolveAccount } from "./baoyu/wechat-extend-config";
-import { credentialsFromFile, defaultSettings, readVaultSettings, setAccountRemote, useRemoteSettings, type PublicationAccount, type VaultSettings } from "./publication-settings";
+import { extractHtmlContent, replaceAllPlaceholders, submitDraft, type ArticleType, type DraftCredentials } from "./baoyu/wechat-api";
+import { readVaultSettings, type PublicationAccount, type VaultSettings } from "./publication-settings";
 export { readSshConnections } from "./ssh-configuration";
 export { normalizeRemoteConfig } from "./baoyu/wechat-remote-publish";
 
 export interface DraftOptions {
-  settings?: () => VaultSettings;
-  profile?: PublicationAccount | null;
-  readAppSecret?: () => string | null;
+  settings: () => VaultSettings;
+  profile: PublicationAccount | null;
+  readCredentials: () => DraftCredentials | Promise<DraftCredentials>;
   file: string;
   workspace?: string;
-  account?: string;
   title?: string;
   author?: string;
   theme?: string;
@@ -34,7 +33,7 @@ export function workspaceFor(file: string): string {
   let directory = path.dirname(path.resolve(file));
   const noteDirectory = directory;
   while (true) {
-    if (fs.existsSync(path.join(directory, ".obsidian")) || fs.existsSync(path.join(directory, ".baoyu-skills"))) {
+    if (fs.existsSync(path.join(directory, ".obsidian"))) {
       return directory;
     }
     const parent = path.dirname(directory);
@@ -43,14 +42,8 @@ export function workspaceFor(file: string): string {
   }
 }
 
-export function preferences(workspace: string, vault?: VaultSettings) {
-  const settings = loadWechatExtendConfig(workspace);
-  return {
-    accounts: settings.accounts?.map(({ alias, name, default: preferred }) => ({ alias, name, preferred })) ?? [],
-    hasLegacyAccount: Boolean(settings.accounts?.length || settings.remote_publish_host),
-    theme: vault?.theme || settings.default_theme || "default",
-    color: vault?.color ?? settings.default_color ?? "",
-  };
+export function preferences(vault: VaultSettings) {
+  return { theme: vault.theme || "default", color: vault.color ?? "" };
 }
 
 function isFile(filename: string): boolean {
@@ -103,23 +96,13 @@ export async function prepareDraft(options: DraftOptions) {
   const workspace = path.resolve(options.workspace ?? workspaceFor(file));
   if (!fs.statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) throw new Error("找不到笔记库目录");
   const noteDirectory = path.dirname(file);
-  const config = loadWechatExtendConfig(workspace);
-  const settings = options.settings ?? (() => readVaultSettings(workspace));
-  const initialSettings = settings();
-  const usingPluginAccounts = options.profile !== undefined;
-  const requestedAccount = options.account || initialSettings?.legacy?.account || undefined;
-  const account = usingPluginAccounts
-    ? resolveAccount({ default_author: config.default_author, need_open_comment: config.need_open_comment, only_fans_can_comment: config.only_fans_can_comment })
-    : resolveAccount(config, requestedAccount);
-  if (!usingPluginAccounts) {
-    if (requestedAccount && requestedAccount !== account.alias) throw new Error(`找不到公众号账号：${requestedAccount}`);
-    if (config.accounts && config.accounts.length > 1 && !account.alias) throw new Error("请先选择公众号账号");
-  }
-  const theme = options.theme || initialSettings?.theme || config.default_theme || "default";
+  const { profile } = options;
+  const defaults = preferences(options.settings());
+  const theme = options.theme || defaults.theme;
   if (!themes.includes(theme)) throw new Error(`未知排版主题：${theme}`);
   const articleType = options.type ?? "news";
   if (articleType !== "news" && articleType !== "newspic") throw new Error("稿件类型应为 news 或 newspic");
-  const color = options.color ?? initialSettings?.color ?? config.default_color;
+  const color = options.color ?? defaults.color;
   const markdown = fs.readFileSync(file, "utf8");
   const { frontmatter } = parseFrontmatter(markdown);
   const value = (keys: string[]) => keys.map((key) => frontmatter[key]).find((entry) => typeof entry === "string" && entry.trim())?.trim();
@@ -138,8 +121,8 @@ export async function prepareDraft(options: DraftOptions) {
     if (articleType === "newspic" && images.length === 0) throw new Error("贴图需要至少一张正文图片");
     const summary = {
       title: rendered.title,
-      author: options.author || rendered.author || account.default_author || "",
-      account: options.profile?.name || (usingPluginAccounts ? "未配置公众号" : account.name || account.alias || "默认账号"),
+      author: options.author || rendered.author || "",
+      account: profile?.name ?? "未配置公众号",
       articleType,
       theme,
       color: color || "",
@@ -162,44 +145,22 @@ export async function prepareDraft(options: DraftOptions) {
         if (submitted) throw new Error("本次预览已提交过，请刷新预览后核对草稿箱");
         if (summary.cover === "缺少封面") throw new Error("请选择封面或在正文中加入图片");
         submitted = true;
-        let target = account;
-        let sshAlias = "";
-        let credentials: { appId: string; appSecret: string } | undefined;
-        if (usingPluginAccounts) {
-          const profile = options.profile;
-          if (!profile) throw new Error("请先在设置中添加公众号。");
-          if (settings()?.accounts?.find(({ id }) => id === profile.id) !== profile) {
-            throw new Error("公众号设置已更改，请重新预览。");
-          }
-          const appSecret = options.readAppSecret?.();
-          if (!appSecret) throw new Error("请在本机的插件设置中填写 AppSecret。");
-          target = setAccountRemote(account, profile.remote);
-          credentials = { appId: profile.appId, appSecret };
-        } else {
-          const saved = settings()?.legacy ?? (options.settings ? defaultSettings : undefined);
-          const useOverrides = saved && (account.alias ?? "") === saved.account;
-          if (saved) target = useRemoteSettings(account, useOverrides ? saved : defaultSettings);
-          sshAlias = useOverrides ? saved.remoteAlias.trim() : "";
-          if (target.default_publish_method === "remote-api" && !sshAlias && !target.remote_publish_host?.trim()) {
-            throw new Error("请先在 Publish to WeChat 设置中填写远程 SSH 主机或配置别名。");
-          }
-          const credentialsFile = useOverrides ? saved.credentialsFile : "";
-          credentials = credentialsFile ? credentialsFromFile(workspace, credentialsFile) : undefined;
-          if (!credentials) {
-            try { credentials = loadCredentials(account, workspace); } catch (error) {
-              credentials = credentialsFromFile(workspace, "", (config.accounts?.length ?? 0) <= 1);
-              if (!credentials) throw error;
-            }
-          }
+        const credentials = await options.readCredentials();
+        if (profile && options.settings().accounts.find(({ id }) => id === profile.id) !== profile) {
+          throw new Error("公众号设置已更改，请重新预览。");
         }
+        if (profile && credentials.appId !== profile.appId) throw new Error("提供的 AppID 与所选公众号不一致。");
+        const remote = profile?.remote;
         const result = await submitDraft({
-          workspace, baseDir: noteDirectory, account: target, title: summary.title, author: summary.author,
-          credentials, sshAlias,
+          baseDir: noteDirectory, title: summary.title, author: summary.author, credentials,
+          remote: remote?.enabled ? {
+            host: remote.host, user: remote.user, port: Number(remote.port), identityFile: remote.identity || undefined,
+          } : undefined,
           html: body, images, articleType, coverPath: coverPath || undefined,
           digest: (value(["digest", "summary", "description"]) || rendered.summary).slice(0, 120),
           sourceUrl: value(["sourceUrl", "contentSourceUrl", "content_source_url"]),
         });
-        return { ...summary, status: "draft" as const, media_id: result.mediaId, method: result.method };
+        return { ...summary, account: profile?.name ?? "命令行指定公众号", status: "draft" as const, media_id: result.mediaId, method: result.method };
       },
     };
   } catch (error) {
@@ -213,22 +174,57 @@ export function messageFor(error: unknown): string {
   return message.replace(/([?&](?:access_token|secret|appid)=)[^&\s"']+/gi, "$1[已隐藏]");
 }
 
+function cliProfile(settings: VaultSettings, account?: string): PublicationAccount | null {
+  const id = account ?? settings.defaultAccount;
+  const byId = settings.accounts.find((profile) => profile.id === id);
+  if (byId || account === undefined) return byId ?? null;
+  const matches = settings.accounts.filter((profile) => profile.name === account);
+  if (matches.length > 1) throw new Error("有多个同名公众号，请用 --account 指定账号 ID。");
+  if (!matches.length) throw new Error("找不到 --account 指定的公众号。");
+  return matches[0]!;
+}
+
+async function readCliCredentials(fromStdin: boolean): Promise<DraftCredentials> {
+  if (!fromStdin || process.stdin.isTTY) throw new Error("命令行提交需要通过 --credentials-stdin 从标准输入提供公众号凭据。");
+  let data: unknown;
+  try {
+    data = JSON.parse(await text(process.stdin));
+  } catch {
+    throw new Error("无法读取公众号凭据，请通过标准输入提供包含 appId 和 appSecret 的 JSON 对象。");
+  }
+  if (!data || typeof data !== "object" ||
+      !("appId" in data) || typeof data.appId !== "string" || !data.appId.trim() ||
+      !("appSecret" in data) || typeof data.appSecret !== "string" || !data.appSecret.trim()) {
+    throw new Error("公众号凭据需要包含 appId 和 appSecret。");
+  }
+  return { appId: data.appId.trim(), appSecret: data.appSecret.trim() };
+}
+
 async function cli(): Promise<void> {
   const args = parseArgs({ allowPositionals: true, options: {
     help: { type: "boolean", short: "h" }, workspace: { type: "string" }, account: { type: "string" },
     title: { type: "string" }, author: { type: "string" }, theme: { type: "string" }, color: { type: "string" },
     cover: { type: "string" }, type: { type: "string" }, "no-cite": { type: "boolean" }, output: { type: "string" },
+    "credentials-stdin": { type: "boolean" },
   } });
   const [operation, file] = args.positionals;
   if (args.values.help) {
-    console.log("使用方法\n  node publisher.cjs preview <笔记.md> [--output 预览.html]\n  node publisher.cjs draft <笔记.md>\n\n选项：--workspace --account --title --author --theme --color --cover --type news|newspic --no-cite");
+    console.log("使用方法\n  node publisher.cjs preview <笔记.md> [--output 预览.html]\n  node publisher.cjs draft <笔记.md> --credentials-stdin\n\n选项：--workspace --account --title --author --theme --color --cover --type news|newspic --no-cite\n提交时从标准输入读取包含 appId 和 appSecret 的 JSON 对象。");
     return;
   }
   if (!file || args.positionals.length !== 2 || (operation !== "preview" && operation !== "draft")) {
     throw new Error("请指定 preview 或 draft 以及 Markdown 文件，详见 --help");
   }
   if (args.values.output && operation !== "preview") throw new Error("--output 只用于预览");
-  const prepared = await prepareDraft({ ...args.values, file, type: args.values.type as ArticleType, cite: args.values["no-cite"] ? false : undefined });
+  if (args.values["credentials-stdin"] && operation !== "draft") throw new Error("--credentials-stdin 只用于提交草稿");
+  const workspace = path.resolve(args.values.workspace ?? workspaceFor(file));
+  const settings = readVaultSettings(workspace);
+  const prepared = await prepareDraft({
+    ...args.values, file, workspace, type: args.values.type as ArticleType, cite: args.values["no-cite"] ? false : undefined,
+    settings: () => settings,
+    profile: cliProfile(settings, args.values.account),
+    readCredentials: () => readCliCredentials(args.values["credentials-stdin"] === true),
+  });
   try {
     if (operation === "draft") {
       console.log(JSON.stringify(await prepared.save()));

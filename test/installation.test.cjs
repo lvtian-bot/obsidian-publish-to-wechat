@@ -28,9 +28,6 @@ function install(context) {
   const plugin = path.join(plugins, id);
   fs.mkdirSync(plugin, { recursive: true });
   for (const [name, bytes] of Object.entries(archive)) fs.writeFileSync(path.join(plugins, name), bytes);
-  const config = path.join(workspace, ".baoyu-skills", "baoyu-post-to-wechat");
-  fs.mkdirSync(config, { recursive: true });
-  fs.writeFileSync(path.join(config, "EXTEND.md"), "default_publish_method: api\ndefault_author: 测试作者\n");
   const notes = path.join(workspace, "发布稿", "十一月");
   const attachments = path.join(workspace, "Attachments");
   fs.mkdirSync(notes, { recursive: true });
@@ -38,9 +35,23 @@ function install(context) {
   fs.writeFileSync(path.join(attachments, "图片.webp"), webp);
   fs.writeFileSync(path.join(attachments, "封面.png"), png);
   const note = path.join(notes, "测试 文章.md");
-  const markdown = "---\ncover: Attachments/封面.png\n---\n# 草稿联调\n\n一段测试正文。\n\n![[Attachments/图片.webp]]\n";
+  const markdown = "---\ncover: Attachments/封面.png\nauthor: 测试作者\n---\n# 草稿联调\n\n一段测试正文。\n\n![[Attachments/图片.webp]]\n";
   fs.writeFileSync(note, markdown);
   return { temp, plugin, workspace, note, markdown, cli: path.join(plugin, "publisher.cjs") };
+}
+
+function writeLegacyConfig(installation) {
+  const rendererConfig = path.join(installation.temp, "legacy-user-config", "baoyu-skills", "baoyu-markdown-to-html");
+  fs.mkdirSync(rendererConfig, { recursive: true });
+  fs.writeFileSync(path.join(rendererConfig, "EXTEND.md"), "---\ndefault_font_size: 99px\n---\n");
+  const config = path.join(installation.workspace, ".baoyu-skills", "baoyu-post-to-wechat");
+  fs.mkdirSync(config, { recursive: true });
+  fs.writeFileSync(path.join(config, "EXTEND.md"),
+    "default_theme: modern\ndefault_color: green\ndefault_author: 旧作者\nneed_open_comment: false\nonly_fans_can_comment: true\naccounts:\n  - alias: old\n    name: 旧公众号\n    default: true\n");
+  const docs = path.join(installation.workspace, "docs");
+  fs.mkdirSync(docs);
+  fs.writeFileSync(path.join(docs, "env.md"), "WEIXIN_AppID=fixture-app\nWEIXIN_APPSecret=fixture-secret\n");
+  fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ account: "old", remoteHost: "old.example.com" }));
 }
 
 function fakeFetch(calls, mode, expectedType) {
@@ -67,6 +78,8 @@ function fakeFetch(calls, mode, expectedType) {
         assert.equal(article.article_type, expectedType);
         assert.equal(article.title, "草稿联调");
         assert.equal(article.author, "测试作者");
+        assert.equal(article.need_open_comment, 1);
+        assert.equal(article.only_fans_can_comment, 0);
         assert.match(article.content, /一段测试正文/);
         if (expectedType === "news") {
           assert.equal(article.thumb_media_id, "fixture-image");
@@ -82,12 +95,19 @@ function fakeFetch(calls, mode, expectedType) {
   };
 }
 
-function runCli(installation, command, { mode = "success", type = "news", extra = [], fileCredentials = false } = {}) {
+function runCli(installation, command, {
+  mode = "success", type = "news", extra = [],
+  credentials = command === "draft" ? { appId: "fixture-app", appSecret: "fixture-secret" } : null,
+  stdin = credentials === null ? undefined : JSON.stringify(credentials),
+} = {}) {
   const preload = path.join(installation.temp, "mock-wechat.cjs");
   fs.writeFileSync(preload, `const assert = require('node:assert/strict');\nconst calls = [];\nglobal.fetch = (${fakeFetch.toString()})(calls, ${JSON.stringify(mode)}, ${JSON.stringify(type)});\nprocess.on('exit', () => require('node:fs').writeFileSync(${JSON.stringify(path.join(installation.temp, "calls.json"))}, JSON.stringify(calls)));\n`);
-  const result = spawnSync(process.execPath, ["--require", preload, installation.cli, command, installation.note, ...extra], {
+  const credentialOption = stdin === undefined ? [] : ["--credentials-stdin"];
+  const result = spawnSync(process.execPath, ["--require", preload, installation.cli, command, installation.note, ...extra, ...credentialOption], {
     cwd: installation.temp,
-    env: { ...process.env, WECHAT_APP_ID: fileCredentials ? "" : "fixture-app", WECHAT_APP_SECRET: fileCredentials ? "" : "fixture-secret" },
+    env: { ...process.env, XDG_CONFIG_HOME: path.join(installation.temp, "legacy-user-config"),
+      WECHAT_APP_ID: "fixture-app", WECHAT_APP_SECRET: "fixture-secret" },
+    input: stdin,
     encoding: "utf8",
   });
   return { ...result, calls: JSON.parse(fs.readFileSync(path.join(installation.temp, "calls.json"), "utf8")) };
@@ -107,29 +127,63 @@ test("从独立解压目录运行 AI 预览，保留原稿并解析根目录图�
   assert.deepEqual(result.calls, []);
 });
 
-test("命令行读取已有 WEIXIN 凭据，保存远程设置后缺少 SSH 主机时中止", (context) => {
+test("命令行忽略旧配置，提交必须显式提供凭据", (context) => {
   const installation = install(context);
-  const docs = path.join(installation.workspace, "docs");
-  fs.mkdirSync(docs);
-  fs.writeFileSync(path.join(docs, "env.md"), "# 公众号\n\nWEIXIN_AppID=fixture-app\nWEIXIN_APPSecret=fixture-secret\n");
-  const direct = runCli(installation, "draft", { fileCredentials: true });
+  writeLegacyConfig(installation);
+  fs.writeFileSync(installation.note, installation.markdown.replace("author: 测试作者\n", ""));
+  const output = path.join(installation.temp, "旧配置隔离.html");
+  const preview = runCli(installation, "preview", { extra: ["--output", output] });
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.doesNotMatch(fs.readFileSync(output, "utf8"), /font-size:\s*99px/);
+  const { account, author, theme, color } = JSON.parse(preview.stdout);
+  assert.deepEqual({ account, author, theme, color }, { account: "未配置公众号", author: "", theme: "default", color: "" });
+  assert.deepEqual(preview.calls, []);
+
+  const missing = runCli(installation, "draft", { credentials: null });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /--credentials-stdin/);
+  assert.deepEqual(missing.calls, []);
+
+  const invalid = runCli(installation, "draft", { stdin: "not-json" });
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /无法读取公众号凭据/);
+  assert.doesNotMatch(invalid.stderr, /not-json/);
+  assert.deepEqual(invalid.calls, []);
+});
+
+test("命令行从插件设置选择公众号，并按所选账号检查凭据和连接方式", (context) => {
+  const installation = install(context);
+  fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({
+    defaultAccount: "remote",
+    accounts: [
+      { id: "direct", name: "测试直连", appId: "fixture-app", secretId: "direct" },
+      { id: "remote", name: "测试远程", appId: "fixture-other", secretId: "remote",
+        remote: { enabled: true, host: "invalid host", user: "publisher", port: "22" } },
+    ],
+  }));
+  const preview = runCli(installation, "preview");
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).account, "测试远程");
+
+  const direct = runCli(installation, "draft", { extra: ["--account", "测试直连"] });
   assert.equal(direct.status, 0, direct.stderr);
+  assert.equal(JSON.parse(direct.stdout).account, "测试直连");
   assert.equal(JSON.parse(direct.stdout).method, "api");
-  fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ remoteHost: "" }));
-  const missingHost = runCli(installation, "draft", { fileCredentials: true });
-  assert.equal(missingHost.status, 1);
-  assert.match(missingHost.stderr, /远程 SSH 主机/);
-  assert.deepEqual(missingHost.calls, []);
-  fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ remoteHost: "invalid host" }));
-  const invalidHost = runCli(installation, "draft", { fileCredentials: true });
+
+  const mismatch = runCli(installation, "draft");
+  assert.equal(mismatch.status, 1);
+  assert.match(mismatch.stderr, /AppID 与所选公众号不一致/);
+  assert.deepEqual(mismatch.calls, []);
+
+  const invalidHost = runCli(installation, "draft", { credentials: { appId: "fixture-other", appSecret: "fixture-secret" } });
   assert.equal(invalidHost.status, 1);
   assert.match(invalidHost.stderr, /SSH 主机或用户格式不正确/);
   assert.deepEqual(invalidHost.calls, []);
-  fs.writeFileSync(path.join(installation.plugin, "data.json"), JSON.stringify({ remoteAlias: "invalid alias", remoteHost: "invalid host", remotePort: "invalid port" }));
-  const invalidAlias = runCli(installation, "draft", { fileCredentials: true });
-  assert.equal(invalidAlias.status, 1);
-  assert.match(invalidAlias.stderr, /SSH 配置别名格式不正确/);
-  assert.deepEqual(invalidAlias.calls, []);
+
+  const unknown = runCli(installation, "preview", { extra: ["--account", "未保存的公众号"] });
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /找不到 --account 指定的公众号/);
+  assert.deepEqual(unknown.calls, []);
 });
 
 test("AI 命令行可提交文章和贴图，支持内置 WebP 解码", (context) => {
@@ -190,8 +244,9 @@ test("缺少图片在调用微信之前报错", (context) => {
   assert.deepEqual(result.calls, []);
 });
 
-test("Obsidian 打开右侧面板，分别保存账号、远程连接和默认排版", async (context) => {
+test("Obsidian 忽略旧配置，使用插件设置管理账号、SSH 和排版", async (context) => {
   const installation = install(context);
+  writeLegacyConfig(installation);
   fs.writeFileSync(installation.note, installation.markdown.replace("一段测试正文。", "## 正文标题\n\n一段测试正文。"));
   const dom = new JSDOM("<body></body>");
   const { document } = dom.window;
@@ -202,6 +257,8 @@ test("Obsidian 打开右侧面板，分别保存账号、远程连接和默认�
   global.document = document;
   global.fetch = fakeFetch(calls, "success", "news");
   const previousLoad = Module._load;
+  const previousConfigHome = process.env.XDG_CONFIG_HOME;
+  process.env.XDG_CONFIG_HOME = path.join(installation.temp, "legacy-user-config");
   const prevId = process.env.WECHAT_APP_ID;
   const prevSecret = process.env.WECHAT_APP_SECRET;
   process.env.WECHAT_APP_ID = "unused-env-app";
@@ -210,6 +267,7 @@ test("Obsidian 打开右侧面板，分别保存账号、远程连接和默认�
     Module._load = previousLoad;
     global.document = previousDocument;
     global.fetch = previousFetch;
+    if (previousConfigHome === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = previousConfigHome;
     if (prevId === undefined) delete process.env.WECHAT_APP_ID; else process.env.WECHAT_APP_ID = prevId;
     if (prevSecret === undefined) delete process.env.WECHAT_APP_SECRET; else process.env.WECHAT_APP_SECRET = prevSecret;
     dom.window.close();
@@ -290,7 +348,7 @@ test("Obsidian 打开右侧面板，分别保存账号、远程连接和默认�
   class Notice { constructor(message) { notices.push(message); } }
   class PluginSettingTab { constructor(app) { this.app = app; this.containerEl = document.createElement("div"); } }
   class Plugin {
-    async loadData() { return null; }
+    async loadData() { return JSON.parse(fs.readFileSync(path.join(installation.plugin, "data.json"), "utf8")); }
     async saveData(data) { this.saved = JSON.parse(JSON.stringify(data)); }
     addCommand(command) { this.command = command; }
     addSettingTab(tab) { this.tab = tab; }
@@ -335,12 +393,15 @@ test("Obsidian 打开右侧面板，分别保存账号、远程连接和默认�
   dom.window.HTMLElement.prototype.empty = function () { this.replaceChildren(); };
   dom.window.HTMLElement.prototype.createDiv = function () { return this.appendChild(document.createElement("div")); };
   await plugin.onload();
+  assert.deepEqual(plugin.settings.accounts, []);
+  assert.equal(plugin.settings.defaultAccount, "");
   assert.equal(plugin.command.name, "预览并发布到公众号");
   await plugin.command.callback();
   assert.match(document.body.textContent, /请先打开/);
   plugin.tab.display();
   assert.match(plugin.tab.containerEl.textContent, /公众号账号.*默认主题.*默认配色.*远程发布/);
-  assert.doesNotMatch(plugin.tab.containerEl.textContent, /公众号凭据文件|SSH 配置别名/);
+  assert.doesNotMatch(plugin.tab.containerEl.textContent, /公众号凭据文件|SSH 配置别名|旧公众号/);
+  assert.equal(plugin.tab.containerEl.querySelector('[data-setting-name="默认主题"] select').value, "default");
   activeFile = { extension: "md", path: path.relative(installation.workspace, installation.note) };
   fileOpened(activeFile);
   const view = rightLeaf.view;
@@ -353,7 +414,9 @@ test("Obsidian 打开右侧面板，分别保存账号、远程连接和默认�
   assert.equal(save.disabled, true);
   await preview.run();
   assert.equal(save.disabled, false, document.body.textContent);
+  assert.match(document.querySelector('[role="status"]').textContent, /未配置公众号/);
   assert.match(document.querySelector("iframe").srcdoc, /data:image\/webp/);
+  assert.doesNotMatch(document.querySelector("iframe").srcdoc, /font-size:\s*99px/);
   assert.deepEqual(calls, []);
   await save.run();
   assert.equal(save.disabled, true);
