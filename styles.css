@@ -49,7 +49,7 @@
   flex-wrap: wrap;
 }
 
-.wechat-draft-controls .wechat-draft-save {
+.wechat-draft-controls :is(.wechat-draft-save, .wechat-draft-preview-button) {
   margin-inline-start: auto;
 }
 
@@ -71,6 +71,7 @@
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-s);
   background: white;
+  zoom: var(--wechat-preview-zoom, 1);
 }
 
 .wechat-draft-view .wechat-draft-preview-phone {

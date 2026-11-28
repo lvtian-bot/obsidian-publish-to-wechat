@@ -121,6 +121,7 @@ class DraftPanel {
     };
     typography.addButton((button) => {
       previewButton = button.buttonEl;
+      previewButton.addClass("wechat-draft-preview-button");
       button.setButtonText("预览").onClick(async () => {
         if (this.busy) return;
         invalidate();
@@ -142,10 +143,11 @@ class DraftPanel {
             profile,
             progressivePreview: {
               signal: controller.signal,
-              onDocument: (html) => {
+            onDocument: (html, zoom) => {
                 if (this.closed) return;
                 documentBeforePreview = frame.contentDocument;
                 frame.classList.toggle("wechat-draft-preview-phone", type === "news");
+              frame.style.setProperty("--wechat-preview-zoom", String(zoom));
                 frame.srcdoc = html;
                 frame.hidden = false;
               },

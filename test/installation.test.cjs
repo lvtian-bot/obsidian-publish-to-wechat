@@ -96,7 +96,7 @@ function fakeFetch(calls, mode, expectedType) {
           assert.equal(article.thumb_media_id, "fixture-image");
           assert.match(article.content, /mmbiz\.qpic\.cn\/fixture\.jpg/);
           assert.doesNotMatch(article.content, /WECHATIMGPH/);
-          assert.doesNotMatch(article.content, /<body\b|max-width:390px|zoom:/);
+          assert.doesNotMatch(article.content, /<body\b|max-width:375px|zoom:/);
         } else {
           assert.deepEqual(article.image_info.image_list, [{ image_media_id: "fixture-image" }]);
         }
@@ -490,6 +490,7 @@ test("Obsidian 用 BRAT 的三个文件完成预览和提交，并用插件设�
   const { preview, save } = draftButtons();
   assert.equal(preview.textContent, "预览");
   assert.equal(preview.previousElementSibling, initialColor);
+  assert.ok(preview.classList.contains("wechat-draft-preview-button"));
   assert.equal(save.textContent, "发布到公众号");
   assert.ok(save.classList.contains("wechat-draft-save"));
   assert.equal(save.disabled, true);
@@ -498,13 +499,14 @@ test("Obsidian 用 BRAT 的三个文件完成预览和提交，并用插件设�
   assert.equal(document.querySelector('[role="status"]').textContent, "");
   const previewFrame = document.querySelector("iframe");
   assert.ok(previewFrame.classList.contains("wechat-draft-preview-phone"));
-  assert.equal(previewFrame.style.getPropertyValue("--wechat-article-preview-width"), "390px");
+  assert.equal(previewFrame.style.getPropertyValue("--wechat-article-preview-width"), "375px");
   assert.match(previewFrame.getAttribute("sandbox"), /^allow-same-origin$/);
   const phonePreview = new JSDOM(previewFrame.srcdoc);
   assert.equal(phonePreview.window.document.body.style.paddingLeft, "20px");
   assert.equal(phonePreview.window.document.body.style.paddingRight, "20px");
-  assert.equal(phonePreview.window.document.body.style.maxWidth, "390px");
-  assert.match(phonePreview.window.document.head.textContent, /body\{zoom:0\.875\}/);
+  assert.equal(phonePreview.window.document.body.style.maxWidth, "375px");
+  assert.equal(previewFrame.style.getPropertyValue("--wechat-preview-zoom"), "0.875");
+  assert.doesNotMatch(previewFrame.srcdoc, /body\{zoom:/);
   const previewImage = phonePreview.window.document.querySelector("img");
   assert.match(previewImage.dataset.wechatPreviewImage, /^WECHATIMGPH_/);
   Object.defineProperty(previewFrame, "contentDocument", { value: phonePreview.window.document });
@@ -592,7 +594,7 @@ test("Obsidian 用 BRAT 的三个文件完成预览和提交，并用插件设�
   await nativePreview.run();
   assert.equal(document.querySelector('[role="status"]').textContent, "");
   assert.match(document.querySelector("iframe").srcdoc, /#009874/i);
-  assert.match(document.querySelector("iframe").srcdoc, /body\{zoom:0\.9333333333333333\}/);
+  assert.equal(document.querySelector("iframe").style.getPropertyValue("--wechat-preview-zoom"), "0.9333333333333333");
   await nativeSave.run();
   assert.match(document.querySelector('[role="status"]').textContent, /fixture-draft/);
   assert.deepEqual(calls, ["/cgi-bin/token", "/cgi-bin/media/uploadimg", "/cgi-bin/material/add_material", "/cgi-bin/draft/add"]);

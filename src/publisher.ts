@@ -28,14 +28,15 @@ export interface DraftOptions {
   resolveImage?: (reference: string) => string | undefined;
   progressivePreview?: {
     signal: AbortSignal;
-    onDocument: (html: string) => void;
+    onDocument: (html: string, zoom: number) => void;
     onImage: (placeholder: string, source: string) => void;
   };
 }
 
 export const themes = ["default", "grace", "simple", "modern"];
 export const defaultTypography = { theme: "default", color: "sky" } as const;
-export const articlePreviewWidth = 390;
+// 小米 17 的竖屏宽 1220 物理像素，按实测 3.25 倍显示比例取约 375 CSS px。
+export const articlePreviewWidth = 375;
 const articlePagePadding = 20;
 const sidebarBodyFontSize = 14;
 
@@ -107,15 +108,11 @@ function encodeImage(buffer: Buffer): string {
   return `data:${mime};base64,${buffer.toString("base64")}`;
 }
 
-function previewDocument(html: string, phone: boolean, fontSize?: string): string {
+function previewDocument(html: string, phone: boolean): string {
   const preview = phone
     ? `<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html{scrollbar-width:none}</style></head><body style="box-sizing:border-box;max-width:${articlePreviewWidth}px;margin:0 auto;padding:${articlePagePadding}px;background:#fff;color:#333;overflow-wrap:break-word">${extractHtmlContent(html)}</body></html>`
     : html;
-  const pixels = fontSize?.match(/^(\d+(?:\.\d+)?)px$/i)?.[1];
-  const bodySize = Number(pixels);
-  // 预览整体等比缩放，保留主题字号比例和参考手机宽度下的换行。
-  const zoom = bodySize > 0 ? `<style>body{zoom:${sidebarBodyFontSize / bodySize}}</style>` : "";
-  return preview.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">${zoom}`);
+  return preview.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">`);
 }
 
 export async function prepareDraft(options: DraftOptions) {
@@ -150,12 +147,14 @@ export async function prepareDraft(options: DraftOptions) {
       preview: progress && {
         signal: progress.signal,
         onRendered: (html, placeholders, fontSize) => {
-          let preview = previewDocument(html, articleType === "news", fontSize);
+          let preview = previewDocument(html, articleType === "news");
           for (const placeholder of placeholders) {
             const tag = `<img data-wechat-preview-image="${placeholder}" style="display:block;width:100%;min-height:72px;margin:1.5em auto;background:#f2f2f2;">`;
             preview = replaceAllPlaceholders(preview, placeholder, tag);
           }
-          progress.onDocument(preview);
+          const bodySize = Number(fontSize.match(/^(\d+(?:\.\d+)?)px$/i)?.[1]);
+          const zoom = bodySize > 0 ? sidebarBodyFontSize / bodySize : 1;
+          progress.onDocument(preview, zoom);
         },
         onImage: async (image) => {
           const buffer = await fs.promises.readFile(image.localPath);
