@@ -2,7 +2,7 @@
   "id": "publish-to-wechat",
   "name": "Publish to WeChat",
   "author": "兴之所志",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "minAppVersion": "1.11.5",
   "description": "预览公众号排版并将文章或贴图存入微信公众号草稿箱。",
   "isDesktopOnly": true
